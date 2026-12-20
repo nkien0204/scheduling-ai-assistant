@@ -1,0 +1,204 @@
+import { GoogleGenAI } from "@google/genai";
+import { Hono, type Context } from "hono";
+import { applyExtraction } from "../schedule/apply-extraction.js";
+import { hashOneTimeCode, isCodeExpired, safeEqual } from "../lib/one-time-code.js";
+import { getServiceClient } from "../lib/supabase.js";
+
+const MAX_GROUPS = 3;
+const UNIQUE_VIOLATION = "23505";
+
+type ZaloWebhookEvent = {
+  event_name?: string;
+  message?: {
+    message_id?: string;
+    date?: number;
+    from?: { id?: string };
+    chat?: { id?: string; chat_type?: "PRIVATE" | "GROUP" };
+    text?: string;
+  };
+};
+
+type ConnectionRow = {
+  id: string;
+  user_id: string;
+  webhook_secret: string;
+  status: "pending_link" | "connected" | "error";
+  bot_display_name: string | null;
+  linked_chat_id: string | null;
+  private_link_code_hash: string | null;
+  private_link_code_expires_at: string | null;
+  group_link_code_hash: string | null;
+  group_link_code_expires_at: string | null;
+};
+
+// Strips a leading "@<bot display name>" mention. CLAUDE.md: match the bot's
+// known name rather than cutting at the first space, since the display name
+// itself can contain spaces.
+function stripBotMention(text: string, botDisplayName: string | null): string {
+  const trimmed = text.trim();
+  if (!botDisplayName) return trimmed;
+  const prefix = `@${botDisplayName}`;
+  if (trimmed.toLowerCase().startsWith(prefix.toLowerCase())) {
+    return trimmed.slice(prefix.length).trim();
+  }
+  return trimmed;
+}
+
+// CLAUDE.md architecture rule 4: store the message under a unique key on
+// connection + message ID before doing anything else with it, so a retried
+// or duplicate-delivered webhook has no additional effect (F3 criteria).
+// Returns false when this (connection, messageId) pair was already seen.
+async function recordMessageOnce(
+  db: ReturnType<typeof getServiceClient>,
+  connectionId: string,
+  messageId: string,
+  chatId: string,
+  text: string,
+): Promise<boolean> {
+  const { error } = await db
+    .from("raw_messages")
+    .insert({ connection_id: connectionId, zalo_message_id: messageId, chat_id: chatId, text });
+  if (!error) return true;
+  if (error.code === UNIQUE_VIOLATION) return false;
+  throw error;
+}
+
+function getGeminiModel(): { client: GoogleGenAI; model: string } {
+  const model = process.env.GEMINI_MODEL;
+  if (!model) throw new Error("Missing required env var: GEMINI_MODEL");
+  return { client: new GoogleGenAI({}), model };
+}
+
+// Hono's `c.executionCtx` getter throws (rather than returning undefined)
+// when no ExecutionContext is available, e.g. the local node dev server —
+// so it needs a try/catch, not optional chaining, to detect that case. With
+// one available (Vercel), hand it the promise and return immediately, per
+// CLAUDE.md rule 4 ("respond, then process in the background with
+// waitUntil"); without one, there's no early-termination risk, so just await.
+async function runInBackground(c: Context, run: () => Promise<void>): Promise<void> {
+  try {
+    c.executionCtx.waitUntil(run());
+  } catch {
+    await run();
+  }
+}
+
+export const webhooksRouter = new Hono();
+
+webhooksRouter.post("/zalo/:connectionId", async (c) => {
+  const connectionId = c.req.param("connectionId");
+  const secret = c.req.header("X-Bot-Api-Secret-Token");
+
+  const db = getServiceClient();
+  const { data: connection, error } = await db
+    .from("connections")
+    .select("*")
+    .eq("id", connectionId)
+    .maybeSingle<ConnectionRow>();
+  if (error) {
+    console.error("POST /api/webhooks/zalo/:connectionId load connection failed:", error);
+    return c.json({ error: "Failed to load connection" }, 500);
+  }
+  if (!connection || !secret || !safeEqual(secret, connection.webhook_secret)) {
+    return c.json({ error: "Invalid secret" }, 401);
+  }
+
+  const event = (await c.req.json().catch(() => null)) as ZaloWebhookEvent | null;
+  const message = event?.message;
+  const chatId = message?.chat?.id;
+  const chatType = message?.chat?.chat_type;
+  const text = message?.text;
+  const messageId = message?.message_id;
+  const senderChatId = message?.from?.id ?? chatId;
+  if (!chatId || !chatType || typeof text !== "string" || !messageId || !senderChatId) {
+    return c.json({ ok: true });
+  }
+
+  if (chatType === "PRIVATE") {
+    if (!connection.linked_chat_id) {
+      const codeMatches =
+        safeEqual(connection.private_link_code_hash, hashOneTimeCode(text)) &&
+        !isCodeExpired(connection.private_link_code_expires_at);
+      if (codeMatches) {
+        await db
+          .from("connections")
+          .update({
+            linked_chat_id: chatId,
+            status: "connected",
+            private_link_code_hash: null,
+            private_link_code_expires_at: null,
+          })
+          .eq("id", connection.id);
+      }
+      // Any other private message before linking is from an unlinked
+      // sender (F2: "ignored").
+      return c.json({ ok: true });
+    }
+    if (chatId !== connection.linked_chat_id) {
+      // Private message from someone other than the linked user: ignored (F2).
+      return c.json({ ok: true });
+    }
+
+    const isNew = await recordMessageOnce(db, connection.id, messageId, chatId, text);
+    if (isNew) {
+      const { client, model } = getGeminiModel();
+      await runInBackground(c, () =>
+        applyExtraction({
+          gemini: client,
+          model,
+          userId: connection.user_id,
+          connectionId: connection.id,
+          groupId: null,
+          senderChatId,
+          text,
+        }),
+      );
+    }
+    return c.json({ ok: true });
+  }
+
+  // GROUP
+  const { data: existingGroups, error: groupsError } = await db
+    .from("connection_groups")
+    .select("id, chat_id")
+    .eq("connection_id", connection.id);
+  if (groupsError) {
+    console.error("POST /api/webhooks/zalo/:connectionId load groups failed:", groupsError);
+    return c.json({ error: "Failed to load groups" }, 500);
+  }
+
+  const linkedGroup = (existingGroups ?? []).find((g) => g.chat_id === chatId);
+  const remainingText = stripBotMention(text, connection.bot_display_name);
+
+  if (linkedGroup) {
+    const isNew = await recordMessageOnce(db, connection.id, messageId, chatId, remainingText);
+    if (isNew) {
+      const { client, model } = getGeminiModel();
+      await runInBackground(c, () =>
+        applyExtraction({
+          gemini: client,
+          model,
+          userId: connection.user_id,
+          connectionId: connection.id,
+          groupId: linkedGroup.id,
+          senderChatId,
+          text: remainingText,
+        }),
+      );
+    }
+    return c.json({ ok: true });
+  }
+
+  const codeMatches =
+    safeEqual(connection.group_link_code_hash, hashOneTimeCode(remainingText)) &&
+    !isCodeExpired(connection.group_link_code_expires_at);
+  if (codeMatches && (existingGroups ?? []).length < MAX_GROUPS) {
+    await db.from("connection_groups").insert({ connection_id: connection.id, chat_id: chatId, name: null });
+    await db
+      .from("connections")
+      .update({ group_link_code_hash: null, group_link_code_expires_at: null })
+      .eq("id", connection.id);
+  }
+  // Unlinked group, or no matching code: ignored (F2).
+  return c.json({ ok: true });
+});
