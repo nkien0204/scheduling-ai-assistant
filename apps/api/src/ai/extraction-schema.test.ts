@@ -21,6 +21,23 @@ describe("normalizeAction: ask", () => {
   });
 });
 
+describe("normalizeAction: query", () => {
+  it("resolves the date expression for a single-day schedule question", () => {
+    const result = normalizeAction(rawAction({ action: "query", dateKind: "relativeDay", relativeOffsetDays: 0 }), new Set());
+    expect(result).toEqual({ action: "query", date: { kind: "relativeDay", offsetDays: 0 } });
+  });
+
+  it("asks with a specific reason when no date is given at all", () => {
+    const result = normalizeAction(rawAction({ action: "query", dateKind: null }), new Set());
+    expect(result).toEqual({ action: "ask", reason: "which date this question is about isn't clear" });
+  });
+
+  it("asks with a specific reason when the date given isn't valid", () => {
+    const result = normalizeAction(rawAction({ action: "query", dateKind: "weekday", weekdayIso: 8, weekOffset: 0 }), new Set());
+    expect(result).toEqual({ action: "ask", reason: "which date this question is about isn't clear" });
+  });
+});
+
 describe("normalizeAction: create", () => {
   const validCreate = rawAction({
     action: "create",

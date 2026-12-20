@@ -252,6 +252,20 @@ describe("extraction confirmation replies (F8)", () => {
     );
   });
 
+  it("replies with the already-formatted answer text verbatim for an 'answered' outcome (schedule Q&A)", async () => {
+    const connection = seedConnection({ status: "connected", linked_chat_id: "chat-1" });
+    const fake = createFakeSupabase({ connections: [connection] });
+    setupDb(fake);
+    extractionMocks.applyExtraction.mockResolvedValue([
+      { kind: "answered", text: "Lịch ngày 14/12:\n- Họp nhóm, 09:00-11:00" },
+    ]);
+
+    const res = await post(connection.id, "the-secret", privateMessage("Hôm nay có lịch gì?"));
+    expect(res.status).toBe(200);
+
+    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(BOT_TOKEN, "chat-1", "Lịch ngày 14/12:\n- Họp nhóm, 09:00-11:00");
+  });
+
   it("replies with a generic acknowledgement when nothing schedule-related was extracted (private)", async () => {
     const connection = seedConnection({ status: "connected", linked_chat_id: "chat-1" });
     const fake = createFakeSupabase({ connections: [connection] });

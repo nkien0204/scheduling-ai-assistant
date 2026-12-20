@@ -281,3 +281,67 @@ describe("update", () => {
     expect(outcomes).toEqual([{ kind: "updated", title: "Seed item", dateLabel: "16/12 08:00-10:00" }]);
   });
 });
+
+describe("query", () => {
+  it("answers using items across every connection/group, not just the sender's own scope (CLAUDE.md rule 9 exception)", async () => {
+    const sameScope = seedScheduleItem({
+      title: "Họp nhóm",
+      start: "2026-12-14T02:00:00.000Z", // 09:00 local
+      end: "2026-12-14T04:00:00.000Z", // 11:00 local
+    });
+    const otherScope = seedScheduleItem({
+      connection_id: "conn-other",
+      group_id: "group-x",
+      title: "Thuyết trình",
+      start: "2026-12-14T07:00:00.000Z", // 14:00 local
+      end: "2026-12-14T09:00:00.000Z", // 16:00 local
+    });
+    const differentDay = seedScheduleItem({ title: "Not today" }); // defaults to 2026-12-16
+    const cancelledToday = seedScheduleItem({
+      status: "cancelled",
+      title: "Đã huỷ trước đó",
+      start: "2026-12-14T02:00:00.000Z",
+      end: "2026-12-14T03:00:00.000Z",
+    });
+    const fake = createFakeSupabase({ schedule_items: [sameScope, otherScope, differentDay, cancelledToday] });
+    setupDb(fake);
+    const actions = [rawAction({ action: "query", dateKind: "relativeDay", relativeOffsetDays: 0 })]; // "today"
+
+    const outcomes = await applyExtraction({
+      gemini: stubGemini(actions),
+      model: "stub-model",
+      userId: USER,
+      connectionId: CONNECTION,
+      groupId: null,
+      senderChatId: "chat-1",
+      text: "Hôm nay có lịch gì?",
+      anchorNow: ANCHOR,
+      timeZone: TZ,
+    });
+
+    expect(outcomes).toEqual([
+      { kind: "answered", text: "Lịch ngày 14/12:\n- Họp nhóm, 09:00-11:00\n- Thuyết trình, 14:00-16:00" },
+    ]);
+  });
+
+  it("answers that nothing is scheduled when the day is empty", async () => {
+    const otherDay = seedScheduleItem({}); // defaults to 2026-12-16
+    const fake = createFakeSupabase({ schedule_items: [otherDay] });
+    setupDb(fake);
+    const actions = [rawAction({ action: "query", dateKind: "relativeDay", relativeOffsetDays: 1 })]; // "tomorrow" = Dec 15
+
+    const outcomes = await applyExtraction({
+      gemini: stubGemini(actions),
+      model: "stub-model",
+      userId: USER,
+      connectionId: CONNECTION,
+      groupId: null,
+      senderChatId: "chat-1",
+      text: "Ngày mai có gì không?",
+      anchorNow: ANCHOR,
+      timeZone: TZ,
+    });
+
+    expect(outcomes).toEqual([{ kind: "answered", text: "Không có lịch nào vào ngày 15/12." }]);
+  });
+});

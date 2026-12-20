@@ -16,6 +16,7 @@ export type ExtractionOutcome =
   | { kind: "created"; title: string; dateLabel: string }
   | { kind: "updated"; title: string; dateLabel: string }
   | { kind: "cancelled"; title: string }
+  | { kind: "answered"; text: string }
   | { kind: "asked"; reason: string };
 
 function pad2(n: number): string {
@@ -24,6 +25,46 @@ function pad2(n: number): string {
 
 function formatDateLabel(date: { day: number; month: number }, start: ExtractedTime, end: ExtractedTime): string {
   return `${pad2(date.day)}/${pad2(date.month)} ${pad2(start.hour)}:${pad2(start.minute)}-${pad2(end.hour)}:${pad2(end.minute)}`;
+}
+
+type QueryItemRow = { title: string; start: string; end: string; location: string | null };
+
+// CLAUDE.md rule 9's confirmed exception: a direct schedule question is
+// answered from the user's FULL stored schedule across every
+// connection/group — deliberately not scoped by connection_id/group_id the
+// way loadCandidates() above is for create/update/cancel
+// (business-requirements.md F3/F5). Still always filtered by user_id: the
+// service client bypasses RLS (rule 2).
+async function answerScheduleQuery(
+  db: ReturnType<typeof getServiceClient>,
+  userId: string,
+  dateParts: { year: number; month: number; day: number },
+  timeZone: string,
+): Promise<string> {
+  const { data, error } = await db
+    .from("schedule_items")
+    .select("title, start, end, location")
+    .eq("user_id", userId)
+    .eq("status", "confirmed");
+  if (error) throw error;
+
+  const matches = ((data ?? []) as QueryItemRow[])
+    .filter((row) => {
+      const itemDate = utcIsoToZonedParts(row.start, timeZone).date;
+      return itemDate.year === dateParts.year && itemDate.month === dateParts.month && itemDate.day === dateParts.day;
+    })
+    .sort((a, b) => a.start.localeCompare(b.start));
+
+  const dateLabel = `${pad2(dateParts.day)}/${pad2(dateParts.month)}`;
+  if (matches.length === 0) return `Không có lịch nào vào ngày ${dateLabel}.`;
+
+  const lines = matches.map((m) => {
+    const start = utcIsoToZonedParts(m.start, timeZone).time;
+    const end = utcIsoToZonedParts(m.end, timeZone).time;
+    const timeRange = `${pad2(start.hour)}:${pad2(start.minute)}-${pad2(end.hour)}:${pad2(end.minute)}`;
+    return `- ${m.title}, ${timeRange}${m.location ? `, ${m.location}` : ""}`;
+  });
+  return `Lịch ngày ${dateLabel}:\n${lines.join("\n")}`;
 }
 
 // Scope per CLAUDE.md rule 9: a group message may only create items or
@@ -127,6 +168,13 @@ export async function applyExtraction(params: {
         .eq("user_id", userId);
       if (error) throw error;
       outcomes.push({ kind: "cancelled", title: existing?.title ?? action.targetItemRef });
+      continue;
+    }
+
+    if (action.action === "query") {
+      const dateParts = resolveDateExpression(action.date, getZonedNowParts(anchorNow, timeZone));
+      const answerText = await answerScheduleQuery(db, userId, dateParts, timeZone);
+      outcomes.push({ kind: "answered", text: answerText });
       continue;
     }
 

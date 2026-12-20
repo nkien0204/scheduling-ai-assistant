@@ -68,6 +68,7 @@ type AppliedSummary =
   | { kind: "created"; ref: string; title: string; type: ScheduleItemType; startIso: string; endIso: string; location: string | null }
   | { kind: "updated"; ref: string; startIso: string; endIso: string }
   | { kind: "cancelled"; ref: string }
+  | { kind: "answered"; dateLabel: string }
   | { kind: "asked"; reason: string };
 
 function scopeKeyFor(c: ExtractionCase): string {
@@ -119,6 +120,19 @@ function applyActions(
     if (action.action === "cancel") {
       scopeItems.delete(action.targetItemRef);
       summaries.push({ kind: "cancelled", ref: action.targetItemRef });
+      continue;
+    }
+
+    if (action.action === "query") {
+      // The real "query" action answers from the full cross-scope schedule
+      // via a live Supabase query (apply-extraction.ts's
+      // answerScheduleQuery) — this script has no real DB to answer from
+      // (see the file header), so it only records which date the model
+      // resolved the question to, for a human to eyeball. No fixture
+      // exercises this yet; add an ExpectedOutcome "query" case and a real
+      // comparison here once one does.
+      const dateParts = resolveDateExpression(action.date, getZonedNowParts(anchorNow, DEFAULT_TIME_ZONE));
+      summaries.push({ kind: "answered", dateLabel: `${dateParts.year}-${dateParts.month}-${dateParts.day}` });
       continue;
     }
 

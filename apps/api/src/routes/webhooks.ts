@@ -49,6 +49,8 @@ function formatOutcomeText(outcome: ExtractionOutcome): string {
       return `Đã cập nhật: ${outcome.title}, ${outcome.dateLabel}`;
     case "cancelled":
       return `Đã huỷ: ${outcome.title}`;
+    case "answered":
+      return outcome.text;
     case "asked":
       return `Chưa rõ: ${outcome.reason}. Bạn xác nhận lại giúp mình nhé?`;
   }
