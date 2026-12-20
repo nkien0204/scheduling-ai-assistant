@@ -101,6 +101,7 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
     return c.json({ error: "Failed to load connection" }, 500);
   }
   if (!connection || !secret || !safeEqual(secret, connection.webhook_secret)) {
+    console.info("[webhook] rejected: invalid or missing secret", { connectionId, hasConnection: !!connection });
     return c.json({ error: "Invalid secret" }, 401);
   }
 
@@ -112,6 +113,13 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
   const messageId = message?.message_id;
   const senderChatId = message?.from?.id ?? chatId;
   if (!chatId || !chatType || typeof text !== "string" || !messageId || !senderChatId) {
+    console.info("[webhook] ignored: missing required fields on payload", {
+      connectionId,
+      hasChatId: !!chatId,
+      hasChatType: !!chatType,
+      hasText: typeof text === "string",
+      hasMessageId: !!messageId,
+    });
     return c.json({ ok: true });
   }
 
@@ -131,16 +139,19 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
           })
           .eq("id", connection.id);
       }
+      console.info("[webhook] private, not yet linked", { connectionId, chatId, codeMatches });
       // Any other private message before linking is from an unlinked
       // sender (F2: "ignored").
       return c.json({ ok: true });
     }
     if (chatId !== connection.linked_chat_id) {
+      console.info("[webhook] private, message from non-linked chat: ignored", { connectionId, chatId });
       // Private message from someone other than the linked user: ignored (F2).
       return c.json({ ok: true });
     }
 
     const isNew = await recordMessageOnce(db, connection.id, messageId, chatId, text);
+    console.info("[webhook] private, linked", { connectionId, chatId, isNew });
     if (isNew) {
       const { client, model } = getGeminiModel();
       await runInBackground(c, () =>
@@ -173,6 +184,12 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
 
   if (linkedGroup) {
     const isNew = await recordMessageOnce(db, connection.id, messageId, chatId, remainingText);
+    console.info("[webhook] group, linked: entering extraction", {
+      connectionId,
+      chatId,
+      groupId: linkedGroup.id,
+      isNew,
+    });
     if (isNew) {
       const { client, model } = getGeminiModel();
       await runInBackground(c, () =>
@@ -193,13 +210,21 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
   const codeMatches =
     safeEqual(connection.group_link_code_hash, hashOneTimeCode(remainingText)) &&
     !isCodeExpired(connection.group_link_code_expires_at);
-  if (codeMatches && (existingGroups ?? []).length < MAX_GROUPS) {
+  const groupLinked = codeMatches && (existingGroups ?? []).length < MAX_GROUPS;
+  if (groupLinked) {
     await db.from("connection_groups").insert({ connection_id: connection.id, chat_id: chatId, name: null });
     await db
       .from("connections")
       .update({ group_link_code_hash: null, group_link_code_expires_at: null })
       .eq("id", connection.id);
   }
+  console.info("[webhook] group, not yet linked", {
+    connectionId,
+    chatId,
+    codeMatches,
+    groupCount: (existingGroups ?? []).length,
+    groupLinked,
+  });
   // Unlinked group, or no matching code: ignored (F2).
   return c.json({ ok: true });
 });
