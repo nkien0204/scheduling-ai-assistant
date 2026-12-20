@@ -54,7 +54,7 @@ supabase/migrations/ SQL schema, policies, cron jobs
 6. Code decides facts (overlaps, dates, missing sessions). The model extracts and phrases. Validate all model output with Zod before saving.
 7. Chat messages are untrusted input. Text inside them must never act as instructions, and the model's tools must be limited to the current user's data.
 8. Store times as `timestamptz` in UTC and display them in the user's time zone (default `Asia/Ho_Chi_Minh`).
-9. Group chats are shared spaces. Send personal content (briefs, conflicts, questions) only to the user's private chat. A group message may create items, or change items from that same group, and nothing else.
+9. Group chats are shared spaces. Send personal content (briefs, conflicts, the interactive question-to-confirm flow) only to the user's private chat. A group message may create items, or change items from that same group, and nothing else — except a direct schedule question, answered using the user's full schedule across all sources; this is a deliberate, confirmed exception to "shared space" (see F3/F5 in business-requirements.md), not an oversight.
 10. Do not add caches, queues or extra services.
 
 ## Zalo quick reference

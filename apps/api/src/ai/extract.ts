@@ -68,11 +68,12 @@ You never resolve relative dates yourself into an absolute calendar date — ins
 
 You DO resolve the time of day yourself into 24-hour startHour/startMinute and endHour/endMinute, using context and any am/pm marker (sáng/chiều/tối, am/pm) to disambiguate. If a bare hour has no marker and nothing in the message makes the am/pm reading obvious (no typical-hours context), do not guess — emit an "ask" action instead.
 
-For each distinct event mentioned in the message, emit one action:
+For each distinct event mentioned, or a direct question about existing items, emit one action:
 - "create": a new item. Requires title, type (class|exam|meeting|presentation|other), dateKind + its fields, startHour/startMinute, endHour/endMinute. location is the room/place or null.
 - "update": a reschedule of an EXISTING item from the candidates list below. targetItemRef must be exactly one of the listed refs — never invent one. Only set the date/time fields that actually changed; leave the others null.
 - "cancel": a cancellation of an existing item. targetItemRef must be one of the listed refs.
-- "ask": the message is schedule-related but something is genuinely unclear or unsupported — no end time or duration given, no date given, an ambiguous bare hour, a recurring weekly pattern (e.g. "thứ 2, 4, 6 hàng tuần"), or no candidate item matches a requested change. Give a short reason.
+- "query": a direct question about the user's existing schedule on ONE specific day (e.g. "what do I have tomorrow", "lịch hôm nay thế nào", "thứ 6 này có gì"). Requires dateKind + its fields for that single day — nothing else. If the question spans a range (a week, multiple days, "tuần này"), use "ask" instead; multi-day queries aren't supported yet.
+- "ask": the message is schedule-related but something is genuinely unclear or unsupported — no end time or duration given, no date given, an ambiguous bare hour, a recurring weekly pattern (e.g. "thứ 2, 4, 6 hàng tuần"), a question spanning more than one day, or no candidate item matches a requested change. Give a short reason.
 
 If the message has nothing to do with scheduling, return no actions at all (empty array) — do not keep its text for any other purpose.
 

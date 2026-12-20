@@ -92,10 +92,10 @@ Status values: `Todo`, `In progress`, `Done`, `Blocked`. Change a status only wh
 ### F3. Zalo message intake and schedule extraction
 - Accepted sources: a message that tags the bot in a linked group, from any member, or a private message from the linked user.
 - Each item records the group and sender it came from, and the web app shows them.
-- A text message from an accepted source is turned into zero or more schedule items: title, start, end, location, type, source.
+- A text message from an accepted source is turned into zero or more schedule items: title, start, end, location, type, source — or, if it's a direct question about the schedule rather than a new/changed fact, answered instead (F5), the same in Zalo as in the web app.
 - Vietnamese and English both work, including relative dates such as "thứ 5 tuần sau". Dates resolve in the user's time zone (default Asia/Ho_Chi_Minh).
 - Reschedules and cancellations change the existing item instead of adding a second one.
-- A group message can change only items that came from the same group. It can never read or change the user's other items.
+- A group message can create or change only items that came from the same group. The one deliberate exception: a direct schedule question asked in a group is answered using the user's full stored schedule across all sources, not just that group's — a conscious choice to prioritize a useful answer over the usual "shared space, personal content stays private" rule (CLAUDE.md rule 9), confirmed with the product owner. Briefs, conflicts and the interactive question-to-confirm flow (F8) still never appear in a group.
 - If the date, time or matching item is unclear, the assistant asks rather than guesses.
 - The same message delivered twice has no additional effect.
 - Text of messages unrelated to schedules is not kept.
@@ -116,6 +116,7 @@ Works on phone and desktop, in light and dark mode.
 - Answers use only the user's stored schedule; if something isn't there, the assistant says so.
 - Changing or deleting an existing item asks for confirmation first.
 - Chat history survives a page reload.
+- Also available through Zalo, not just the web app: a direct schedule question (private chat or group) gets answered the same way, using the user's full stored schedule regardless of which connection/group each item came from (see F3's group exception).
 
 ### F6. Scheduled analysis and daily brief
 - The user sets a brief time (default 20:00) and can turn the brief off.

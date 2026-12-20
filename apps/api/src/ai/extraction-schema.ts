@@ -13,7 +13,7 @@ export type ScheduleItemType = (typeof scheduleItemTypes)[number];
 // then semantically by normalizeAction (CLAUDE.md rule 6: validate all model
 // output with Zod before saving).
 export const rawActionSchema = z.object({
-  action: z.enum(["create", "update", "cancel", "ask"]),
+  action: z.enum(["create", "update", "cancel", "ask", "query"]),
   title: z.string().nullable(),
   type: z.enum(scheduleItemTypes).nullable(),
   // Must echo one of the candidate item refs given in the prompt (update/cancel only).
@@ -55,6 +55,10 @@ export type NormalizedAction =
       endTime: ExtractedTime | null;
     }
   | { action: "cancel"; targetItemRef: string }
+  // A direct question about existing items on one specific day — answered
+  // from the user's full stored schedule (CLAUDE.md rule 9's deliberate
+  // exception), not scoped to this chat's own candidates like update/cancel.
+  | { action: "query"; date: DateExpression }
   | { action: "ask"; reason: string };
 
 const FALLBACK_REASON = "could not understand this message with enough confidence to act on it";
@@ -90,6 +94,12 @@ function readTime(hour: number | null, minute: number | null): ExtractedTime | n
 export function normalizeAction(raw: RawAction, candidateRefs: ReadonlySet<string>): NormalizedAction {
   if (raw.action === "ask") {
     return { action: "ask", reason: raw.reason?.trim() || FALLBACK_REASON };
+  }
+
+  if (raw.action === "query") {
+    const date = raw.dateKind ? readDateExpression(raw) : null;
+    if (!date) return { action: "ask", reason: "which date this question is about isn't clear" };
+    return { action: "query", date };
   }
 
   if (raw.action === "cancel" || raw.action === "update") {
