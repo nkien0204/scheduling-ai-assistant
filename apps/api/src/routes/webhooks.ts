@@ -1,5 +1,8 @@
 import { GoogleGenAI } from "@google/genai";
 import { Hono, type Context } from "hono";
+import { ZaloClient } from "../connectors/zalo/client.js";
+import { decryptToken } from "../lib/crypto.js";
+import type { ExtractionOutcome } from "../schedule/apply-extraction.js";
 import { applyExtraction } from "../schedule/apply-extraction.js";
 import { hashOneTimeCode, isCodeExpired, safeEqual } from "../lib/one-time-code.js";
 import { getServiceClient } from "../lib/supabase.js";
@@ -23,6 +26,7 @@ type ConnectionRow = {
   user_id: string;
   webhook_secret: string;
   status: "pending_link" | "connected" | "error";
+  encrypted_token: string;
   bot_display_name: string | null;
   linked_chat_id: string | null;
   private_link_code_hash: string | null;
@@ -30,6 +34,49 @@ type ConnectionRow = {
   group_link_code_hash: string | null;
   group_link_code_expires_at: string | null;
 };
+
+// F8: a reply Zalo gets back is a short confirmation of the item captured,
+// or (private chat only, per CLAUDE.md rule 9) a clarifying question. Never
+// the raw reason/title beyond what's needed to identify the item — no other
+// schedule data leaks into the reply.
+function formatOutcomeText(outcome: ExtractionOutcome): string {
+  switch (outcome.kind) {
+    case "created":
+      return `Đã ghi nhận: ${outcome.title}, ${outcome.dateLabel}`;
+    case "updated":
+      return `Đã cập nhật: ${outcome.title}, ${outcome.dateLabel}`;
+    case "cancelled":
+      return `Đã huỷ: ${outcome.title}`;
+    case "asked":
+      return `Chưa rõ: ${outcome.reason}. Bạn xác nhận lại giúp mình nhé?`;
+  }
+}
+
+// F8: the sender always gets a reply, even when nothing schedule-related was
+// found, so they know the bot received the message. CLAUDE.md rule 9: a
+// group only ever gets a confirmation of the item it captured (or this
+// generic acknowledgement) — never a clarifying question, which in a group
+// is dropped (that "asked" outcome's pending_question is still stored
+// silently; see apply-extraction.ts) rather than ever posted there. A
+// private chat has no such restriction and gets the question as a normal reply.
+const NOTHING_CAPTURED_TEXT = "Đã nhận tin nhắn, nhưng không thấy nội dung lịch nào để ghi nhận.";
+
+async function sendOutcomeReplies(
+  connection: ConnectionRow,
+  chatId: string,
+  isGroup: boolean,
+  outcomes: ExtractionOutcome[],
+): Promise<void> {
+  const replies = outcomes.filter((o) => o.kind !== "asked" || !isGroup);
+  const zalo = new ZaloClient(decryptToken(connection.encrypted_token));
+  if (replies.length === 0) {
+    await zalo.sendMessage(chatId, NOTHING_CAPTURED_TEXT);
+    return;
+  }
+  for (const outcome of replies) {
+    await zalo.sendMessage(chatId, formatOutcomeText(outcome));
+  }
+}
 
 // Strips a leading "@<bot display name>" mention. CLAUDE.md: match the bot's
 // known name rather than cutting at the first space, since the display name
@@ -76,7 +123,7 @@ function getGeminiModel(): { client: GoogleGenAI; model: string } {
 // CLAUDE.md rule 4 ("respond, then process in the background with
 // waitUntil"); without one, there's no early-termination risk, so just await.
 async function runInBackground(c: Context, run: () => Promise<void>): Promise<void> {
-  const guarded = () => run().catch((err) => console.error("applyExtraction failed:", err));
+  const guarded = () => run().catch((err) => console.error("background message processing failed:", err));
   try {
     c.executionCtx.waitUntil(guarded());
   } catch {
@@ -154,8 +201,8 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
     console.info("[webhook] private, linked", { connectionId, chatId, isNew });
     if (isNew) {
       const { client, model } = getGeminiModel();
-      await runInBackground(c, () =>
-        applyExtraction({
+      await runInBackground(c, async () => {
+        const outcomes = await applyExtraction({
           gemini: client,
           model,
           userId: connection.user_id,
@@ -163,8 +210,9 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
           groupId: null,
           senderChatId,
           text,
-        }),
-      );
+        });
+        await sendOutcomeReplies(connection, chatId, false, outcomes);
+      });
     }
     return c.json({ ok: true });
   }
@@ -192,8 +240,8 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
     });
     if (isNew) {
       const { client, model } = getGeminiModel();
-      await runInBackground(c, () =>
-        applyExtraction({
+      await runInBackground(c, async () => {
+        const outcomes = await applyExtraction({
           gemini: client,
           model,
           userId: connection.user_id,
@@ -201,8 +249,9 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
           groupId: linkedGroup.id,
           senderChatId,
           text: remainingText,
-        }),
-      );
+        });
+        await sendOutcomeReplies(connection, chatId, true, outcomes);
+      });
     }
     return c.json({ ok: true });
   }

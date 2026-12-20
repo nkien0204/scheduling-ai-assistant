@@ -100,11 +100,11 @@ export function normalizeAction(raw: RawAction, candidateRefs: ReadonlySet<strin
       return { action: "cancel", targetItemRef: raw.targetItemRef };
     }
     const date = raw.dateKind ? readDateExpression(raw) : null;
-    if (raw.dateKind && !date) return { action: "ask", reason: FALLBACK_REASON };
+    if (raw.dateKind && !date) return { action: "ask", reason: "the date given isn't valid" };
     const startTime = raw.startHour != null ? readTime(raw.startHour, raw.startMinute) : null;
-    if (raw.startHour != null && !startTime) return { action: "ask", reason: FALLBACK_REASON };
+    if (raw.startHour != null && !startTime) return { action: "ask", reason: "the start time given isn't valid" };
     const endTime = raw.endHour != null ? readTime(raw.endHour, raw.endMinute) : null;
-    if (raw.endHour != null && !endTime) return { action: "ask", reason: FALLBACK_REASON };
+    if (raw.endHour != null && !endTime) return { action: "ask", reason: "the end time given isn't valid" };
     return { action: "update", targetItemRef: raw.targetItemRef, date, startTime, endTime };
   }
 
@@ -112,8 +112,9 @@ export function normalizeAction(raw: RawAction, candidateRefs: ReadonlySet<strin
   const date = readDateExpression(raw);
   const startTime = readTime(raw.startHour, raw.startMinute);
   const endTime = readTime(raw.endHour, raw.endMinute);
-  if (!raw.title?.trim() || !raw.type || !date || !startTime || !endTime) {
-    return { action: "ask", reason: FALLBACK_REASON };
-  }
+  if (!raw.title?.trim() || !raw.type) return { action: "ask", reason: "missing title or type" };
+  if (!date) return { action: "ask", reason: "no date given" };
+  if (!startTime) return { action: "ask", reason: "no start time given" };
+  if (!endTime) return { action: "ask", reason: "no end time given" };
   return { action: "create", title: raw.title.trim(), type: raw.type, date, startTime, endTime, location: raw.location };
 }

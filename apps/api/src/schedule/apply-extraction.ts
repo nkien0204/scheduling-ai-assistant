@@ -4,9 +4,27 @@ import type { CandidateItem } from "../ai/extract.js";
 import { ExtractionFailedError, extractScheduleActions } from "../ai/extract.js";
 import { normalizeAction } from "../ai/extraction-schema.js";
 import { getServiceClient } from "../lib/supabase.js";
+import type { ExtractedTime } from "./resolve-datetime.js";
 import { getZonedNowParts, resolveDateExpression, utcIsoToZonedParts, zonedTimeToUtcIso } from "./resolve-datetime.js";
 
 type ScheduleItemRow = { id: string; title: string; start: string; end: string; location: string | null };
+
+// What happened to a message, for the caller (webhooks.ts) to turn into a
+// short Zalo confirmation reply (F8). Kept free of any Zalo-specific shape —
+// connector code stays in src/connectors/<name>/ (CLAUDE.md rule 3).
+export type ExtractionOutcome =
+  | { kind: "created"; title: string; dateLabel: string }
+  | { kind: "updated"; title: string; dateLabel: string }
+  | { kind: "cancelled"; title: string }
+  | { kind: "asked"; reason: string };
+
+function pad2(n: number): string {
+  return n.toString().padStart(2, "0");
+}
+
+function formatDateLabel(date: { day: number; month: number }, start: ExtractedTime, end: ExtractedTime): string {
+  return `${pad2(date.day)}/${pad2(date.month)} ${pad2(start.hour)}:${pad2(start.minute)}-${pad2(end.hour)}:${pad2(end.minute)}`;
+}
 
 // Scope per CLAUDE.md rule 9: a group message may only create items or
 // change items from that same group; a private message may only touch
@@ -44,7 +62,7 @@ export async function applyExtraction(params: {
   text: string;
   anchorNow?: Date;
   timeZone?: string;
-}): Promise<void> {
+}): Promise<ExtractionOutcome[]> {
   const { gemini, model, userId, connectionId, groupId, senderChatId, text } = params;
   const anchorNow = params.anchorNow ?? new Date();
   const timeZone = params.timeZone ?? DEFAULT_TIME_ZONE;
@@ -59,16 +77,19 @@ export async function applyExtraction(params: {
   } catch (err) {
     if (err instanceof ExtractionFailedError) {
       await insertPendingQuestion(db, { userId, connectionId, groupId, text, reason: err.reason });
-      return;
+      return [{ kind: "asked", reason: err.reason }];
     }
     throw err;
   }
+
+  const outcomes: ExtractionOutcome[] = [];
 
   for (const raw of result.actions) {
     const action = normalizeAction(raw, candidateRefs);
 
     if (action.action === "ask") {
       await insertPendingQuestion(db, { userId, connectionId, groupId, text, reason: action.reason });
+      outcomes.push({ kind: "asked", reason: action.reason });
       continue;
     }
 
@@ -89,16 +110,23 @@ export async function applyExtraction(params: {
         location: action.location,
       });
       if (error) throw error;
+      outcomes.push({
+        kind: "created",
+        title: action.title,
+        dateLabel: formatDateLabel(dateParts, action.startTime, action.endTime),
+      });
       continue;
     }
 
     if (action.action === "cancel") {
+      const existing = rowsByRef.get(action.targetItemRef);
       const { error } = await db
         .from("schedule_items")
         .update({ status: "cancelled" })
         .eq("id", action.targetItemRef)
         .eq("user_id", userId);
       if (error) throw error;
+      outcomes.push({ kind: "cancelled", title: existing?.title ?? action.targetItemRef });
       continue;
     }
 
@@ -121,7 +149,10 @@ export async function applyExtraction(params: {
       .eq("id", action.targetItemRef)
       .eq("user_id", userId);
     if (error) throw error;
+    outcomes.push({ kind: "updated", title: existing.title, dateLabel: formatDateLabel(dateParts, startTime, endTime) });
   }
+
+  return outcomes;
 }
 
 async function insertPendingQuestion(

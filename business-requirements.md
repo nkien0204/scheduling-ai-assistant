@@ -132,7 +132,7 @@ Works on phone and desktop, in light and dark mode.
 ### F8. Notifications
 - In-app notification list with read and unread states.
 - Also sent through Zalo when a connection is linked, always to the user's private chat.
-- Briefs, conflicts and questions are never posted in a group. The only group reply is a short confirmation of the item captured there.
+- Briefs and conflicts are never posted in a group. In a group, a question to confirm is never posted either; the only replies are a short confirmation of the item captured, or a generic acknowledgement when the message had nothing schedule-related to capture (so the sender always knows the bot received it). In private chat, a question to confirm is a normal reply (no group restriction applies there).
 - Triggers: daily brief, new conflict, schedule change, question to confirm, connector error.
 - The user can reply to a confirmation question in Zalo or in the web app; answering in one closes it in the other.
 

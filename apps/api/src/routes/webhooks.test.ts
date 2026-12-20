@@ -1,11 +1,32 @@
-// F2 webhook-linking tests (business-requirements.md §F2). Schedule extraction
-// itself is F3 and not covered here. Supabase is faked (../test/fakes/supabase.ts).
+// F2 webhook-linking tests (business-requirements.md §F2), plus F8's
+// confirmation-reply wiring. Schedule extraction itself is F3 and tested in
+// apply-extraction.test.ts, not here — applyExtraction is mocked below so
+// these tests cover only webhooks.ts's own logic (routing, and turning
+// ExtractionOutcome[] into Zalo replies). Supabase is faked
+// (../test/fakes/supabase.ts).
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeSupabase, type FakeSupabaseClient } from "../test/fakes/supabase.js";
+import { encryptToken } from "../lib/crypto.js";
 import { hashOneTimeCode } from "../lib/one-time-code.js";
 
 vi.mock("../lib/supabase.js");
+
+const zaloMocks = vi.hoisted(() => ({ sendMessage: vi.fn() }));
+vi.mock("../connectors/zalo/client.js", () => {
+  class ZaloClient {
+    constructor(private readonly token: string) {}
+    sendMessage(chatId: string, text: string) {
+      return zaloMocks.sendMessage(this.token, chatId, text);
+    }
+  }
+  return { ZaloClient };
+});
+
+const extractionMocks = vi.hoisted(() => ({ applyExtraction: vi.fn() }));
+vi.mock("../schedule/apply-extraction.js", () => ({ applyExtraction: extractionMocks.applyExtraction }));
+
+process.env.GEMINI_MODEL ??= "test-model";
 
 const { webhooksRouter } = await import("./webhooks.js");
 const { getServiceClient } = await import("../lib/supabase.js");
@@ -18,11 +39,14 @@ function app() {
   return new Hono().route("/api/webhooks", webhooksRouter);
 }
 
+const BOT_TOKEN = "fake-bot-token";
+
 function seedConnection(overrides: Record<string, unknown>) {
   return {
     id: crypto.randomUUID(),
     webhook_secret: "the-secret",
     status: "pending_link",
+    encrypted_token: encryptToken(BOT_TOKEN),
     bot_display_name: "Bot Trợ lí lịch trình",
     linked_chat_id: null,
     private_link_code_hash: null,
@@ -55,6 +79,7 @@ function groupMessage(text: string, chatId = "zgr-1") {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  extractionMocks.applyExtraction.mockResolvedValue([]);
 });
 
 describe("webhook secret", () => {
@@ -161,5 +186,85 @@ describe("group linking", () => {
     const res = await post(connection.id, "the-secret", groupMessage("just chatting, no code here", "zgr-random"));
     expect(res.status).toBe(200);
     expect(fake.tables.connection_groups ?? []).toHaveLength(0);
+  });
+});
+
+describe("extraction confirmation replies (F8)", () => {
+  it("replies in the private chat with a confirmation for a captured item", async () => {
+    const connection = seedConnection({ status: "connected", linked_chat_id: "chat-1" });
+    const fake = createFakeSupabase({ connections: [connection] });
+    setupDb(fake);
+    extractionMocks.applyExtraction.mockResolvedValue([
+      { kind: "created", title: "Giải tích 2", dateLabel: "20/12 09:00-10:00" },
+    ]);
+
+    const res = await post(connection.id, "the-secret", privateMessage("Lớp Giải tích 2 lúc 9h-10h thứ 2."));
+    expect(res.status).toBe(200);
+
+    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(BOT_TOKEN, "chat-1", "Đã ghi nhận: Giải tích 2, 20/12 09:00-10:00");
+  });
+
+  it("replies to the clarifying question in a private chat for an 'ask' outcome", async () => {
+    const connection = seedConnection({ status: "connected", linked_chat_id: "chat-1" });
+    const fake = createFakeSupabase({ connections: [connection] });
+    setupDb(fake);
+    extractionMocks.applyExtraction.mockResolvedValue([{ kind: "asked", reason: "no end time is stated" }]);
+
+    const res = await post(connection.id, "the-secret", privateMessage("Có buổi họp lúc 9h."));
+    expect(res.status).toBe(200);
+
+    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(
+      BOT_TOKEN,
+      "chat-1",
+      "Chưa rõ: no end time is stated. Bạn xác nhận lại giúp mình nhé?",
+    );
+  });
+
+  it("replies in the group (not the sender's own chat) with a confirmation for a captured item", async () => {
+    const connection = seedConnection({ status: "connected" });
+    const group = { id: crypto.randomUUID(), connection_id: connection.id, chat_id: "zgr-1" };
+    const fake = createFakeSupabase({ connections: [connection], connection_groups: [group] });
+    setupDb(fake);
+    extractionMocks.applyExtraction.mockResolvedValue([{ kind: "cancelled", title: "Buổi họp" }]);
+
+    const res = await post(connection.id, "the-secret", groupMessage("Huỷ buổi họp.", "zgr-1"));
+    expect(res.status).toBe(200);
+
+    // The reply goes to the group's chat_id, never the individual sender's id (from.id = "u2").
+    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(BOT_TOKEN, "zgr-1", "Đã huỷ: Buổi họp");
+  });
+
+  it("replies with a generic acknowledgement in a group for an 'ask' outcome, never the question (CLAUDE.md rule 9 / F8)", async () => {
+    const connection = seedConnection({ status: "connected" });
+    const group = { id: crypto.randomUUID(), connection_id: connection.id, chat_id: "zgr-1" };
+    const fake = createFakeSupabase({ connections: [connection], connection_groups: [group] });
+    setupDb(fake);
+    extractionMocks.applyExtraction.mockResolvedValue([{ kind: "asked", reason: "ambiguous time" }]);
+
+    const res = await post(connection.id, "the-secret", groupMessage("Có gì đó lúc 9h.", "zgr-1"));
+    expect(res.status).toBe(200);
+
+    expect(zaloMocks.sendMessage).toHaveBeenCalledTimes(1);
+    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(
+      BOT_TOKEN,
+      "zgr-1",
+      "Đã nhận tin nhắn, nhưng không thấy nội dung lịch nào để ghi nhận.",
+    );
+  });
+
+  it("replies with a generic acknowledgement when nothing schedule-related was extracted", async () => {
+    const connection = seedConnection({ status: "connected", linked_chat_id: "chat-1" });
+    const fake = createFakeSupabase({ connections: [connection] });
+    setupDb(fake);
+    extractionMocks.applyExtraction.mockResolvedValue([]);
+
+    const res = await post(connection.id, "the-secret", privateMessage("Chào bạn, hôm nay thế nào?"));
+    expect(res.status).toBe(200);
+
+    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(
+      BOT_TOKEN,
+      "chat-1",
+      "Đã nhận tin nhắn, nhưng không thấy nội dung lịch nào để ghi nhận.",
+    );
   });
 });

@@ -64,7 +64,7 @@ describe("create", () => {
       }),
     ];
 
-    await applyExtraction({
+    const outcomes = await applyExtraction({
       gemini: stubGemini(actions),
       model: "stub-model",
       userId: USER,
@@ -90,6 +90,8 @@ describe("create", () => {
       end: "2026-12-16T02:00:00.000Z",
       location: "A305",
     });
+    // F8: the caller (webhooks.ts) turns this into the confirmation reply.
+    expect(outcomes).toEqual([{ kind: "created", title: "Giải tích 2", dateLabel: "16/12 07:00-09:00" }]);
   });
 
   it("records the group a group-sourced item came from", async () => {
@@ -133,7 +135,7 @@ describe("ask", () => {
     setupDb(fake);
     const actions = [rawAction({ action: "ask", reason: "no end time or duration is stated" })];
 
-    await applyExtraction({
+    const outcomes = await applyExtraction({
       gemini: stubGemini(actions),
       model: "stub-model",
       userId: USER,
@@ -153,6 +155,7 @@ describe("ask", () => {
       group_id: null,
       reason: "no end time or duration is stated",
     });
+    expect(outcomes).toEqual([{ kind: "asked", reason: "no end time or duration is stated" }]);
   });
 
   it("asks when the model refers to an item outside this chat's own candidates (CLAUDE.md rule 9)", async () => {
@@ -231,7 +234,7 @@ describe("cancel", () => {
     setupDb(fake);
     const actions = [rawAction({ action: "cancel", targetItemRef: target.id })];
 
-    await applyExtraction({
+    const outcomes = await applyExtraction({
       gemini: stubGemini(actions),
       model: "stub-model",
       userId: USER,
@@ -246,6 +249,7 @@ describe("cancel", () => {
     const rows = fake.tables.schedule_items!;
     expect(rows.find((r) => r.id === target.id)!.status).toBe("cancelled");
     expect(rows.find((r) => r.id === other.id)!.status).toBe("confirmed");
+    expect(outcomes).toEqual([{ kind: "cancelled", title: "To cancel" }]);
   });
 });
 
@@ -259,7 +263,7 @@ describe("update", () => {
       rawAction({ action: "update", targetItemRef: existing.id, startHour: 8, startMinute: 0, endHour: 10, endMinute: 0 }),
     ];
 
-    await applyExtraction({
+    const outcomes = await applyExtraction({
       gemini: stubGemini(actions),
       model: "stub-model",
       userId: USER,
@@ -274,5 +278,6 @@ describe("update", () => {
     const row = fake.tables.schedule_items!.find((r) => r.id === existing.id)!;
     expect(row.start).toBe("2026-12-16T01:00:00.000Z");
     expect(row.end).toBe("2026-12-16T03:00:00.000Z");
+    expect(outcomes).toEqual([{ kind: "updated", title: "Seed item", dateLabel: "16/12 08:00-10:00" }]);
   });
 });
