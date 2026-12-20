@@ -36,9 +36,11 @@ type ConnectionRow = {
 };
 
 // F8: a reply Zalo gets back is a short confirmation of the item captured,
-// or (private chat only, per CLAUDE.md rule 9) a clarifying question. Never
-// the raw reason/title beyond what's needed to identify the item — no other
-// schedule data leaks into the reply.
+// or the specific reason a message couldn't be acted on — the same text
+// recorded as that pending_question's reason (CLAUDE.md rule 6/9: this is a
+// same-turn statement of why, not the interactive confirm/deny flow; a group
+// never gets a question it's expected to answer back into the group). Never
+// any other schedule data beyond what's needed to identify the item.
 function formatOutcomeText(outcome: ExtractionOutcome): string {
   switch (outcome.kind) {
     case "created":
@@ -52,28 +54,21 @@ function formatOutcomeText(outcome: ExtractionOutcome): string {
   }
 }
 
-// F8: the sender always gets a reply, even when nothing schedule-related was
-// found, so they know the bot received the message. CLAUDE.md rule 9: a
-// group only ever gets a confirmation of the item it captured (or this
-// generic acknowledgement) — never a clarifying question, which in a group
-// is dropped (that "asked" outcome's pending_question is still stored
-// silently; see apply-extraction.ts) rather than ever posted there. A
-// private chat has no such restriction and gets the question as a normal reply.
+// F8: the sender always gets a reply. A confirmation or an "asked" reason
+// goes out the same way in a private chat or a group — both are already
+// about the item/message just sent, never a question the recipient is
+// expected to answer. Only when there's truly nothing schedule-related (no
+// outcomes at all, so no reason to show) does it fall back to this generic
+// acknowledgement, so the sender still knows the bot received the message.
 const NOTHING_CAPTURED_TEXT = "Đã nhận tin nhắn, nhưng không thấy nội dung lịch nào để ghi nhận.";
 
-async function sendOutcomeReplies(
-  connection: ConnectionRow,
-  chatId: string,
-  isGroup: boolean,
-  outcomes: ExtractionOutcome[],
-): Promise<void> {
-  const replies = outcomes.filter((o) => o.kind !== "asked" || !isGroup);
+async function sendOutcomeReplies(connection: ConnectionRow, chatId: string, outcomes: ExtractionOutcome[]): Promise<void> {
   const zalo = new ZaloClient(decryptToken(connection.encrypted_token));
-  if (replies.length === 0) {
+  if (outcomes.length === 0) {
     await zalo.sendMessage(chatId, NOTHING_CAPTURED_TEXT);
     return;
   }
-  for (const outcome of replies) {
+  for (const outcome of outcomes) {
     await zalo.sendMessage(chatId, formatOutcomeText(outcome));
   }
 }
@@ -211,7 +206,7 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
           senderChatId,
           text,
         });
-        await sendOutcomeReplies(connection, chatId, false, outcomes);
+        await sendOutcomeReplies(connection, chatId, outcomes);
       });
     }
     return c.json({ ok: true });
@@ -250,7 +245,7 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
           senderChatId,
           text: remainingText,
         });
-        await sendOutcomeReplies(connection, chatId, true, outcomes);
+        await sendOutcomeReplies(connection, chatId, outcomes);
       });
     }
     return c.json({ ok: true });

@@ -49,17 +49,17 @@ describe("normalizeAction: create", () => {
   });
 
   it.each([
-    ["missing title", { title: null }],
-    ["blank title", { title: "   " }],
-    ["missing type", { type: null }],
-    ["missing dateKind", { dateKind: null }],
-    ["out-of-range weekday", { weekdayIso: 8 }],
-    ["out-of-range month", { dateKind: "explicit" as const, explicitYear: 2026, explicitMonth: 13, explicitDay: 1 }],
-    ["missing end time", { endHour: null }],
-    ["out-of-range hour", { startHour: 24 }],
-  ])("asks instead of guessing when %s", (_label, patch) => {
+    ["missing title", { title: null }, "missing title or type"],
+    ["blank title", { title: "   " }, "missing title or type"],
+    ["missing type", { type: null }, "missing title or type"],
+    ["missing dateKind", { dateKind: null }, "no date given"],
+    ["out-of-range weekday", { weekdayIso: 8 }, "no date given"],
+    ["out-of-range month", { dateKind: "explicit" as const, explicitYear: 2026, explicitMonth: 13, explicitDay: 1 }, "no date given"],
+    ["missing end time", { endHour: null }, "no end time given"],
+    ["out-of-range hour", { startHour: 24 }, "no start time given"],
+  ])("asks with a specific reason instead of guessing when %s", (_label, patch, reason) => {
     const result = normalizeAction({ ...validCreate, ...patch }, new Set());
-    expect(result.action).toBe("ask");
+    expect(result).toEqual({ action: "ask", reason });
   });
 });
 
@@ -86,6 +86,30 @@ describe("normalizeAction: update", () => {
   it("asks when no ref was given at all", () => {
     const result = normalizeAction(rawAction({ action: "update", targetItemRef: null }), new Set(["item-1"]));
     expect(result.action).toBe("ask");
+  });
+
+  it("asks with a specific reason when the date given isn't valid", () => {
+    const result = normalizeAction(
+      rawAction({ action: "update", targetItemRef: "item-1", dateKind: "weekday", weekdayIso: 8, weekOffset: 0 }),
+      new Set(["item-1"]),
+    );
+    expect(result).toEqual({ action: "ask", reason: "the date given isn't valid" });
+  });
+
+  it("asks with a specific reason when the start time given isn't valid", () => {
+    const result = normalizeAction(
+      rawAction({ action: "update", targetItemRef: "item-1", startHour: 24, startMinute: 0 }),
+      new Set(["item-1"]),
+    );
+    expect(result).toEqual({ action: "ask", reason: "the start time given isn't valid" });
+  });
+
+  it("asks with a specific reason when the end time given isn't valid", () => {
+    const result = normalizeAction(
+      rawAction({ action: "update", targetItemRef: "item-1", endHour: 24, endMinute: 0 }),
+      new Set(["item-1"]),
+    );
+    expect(result).toEqual({ action: "ask", reason: "the end time given isn't valid" });
   });
 });
 

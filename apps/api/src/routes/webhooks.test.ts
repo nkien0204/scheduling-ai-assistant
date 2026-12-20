@@ -234,7 +234,7 @@ describe("extraction confirmation replies (F8)", () => {
     expect(zaloMocks.sendMessage).toHaveBeenCalledWith(BOT_TOKEN, "zgr-1", "Đã huỷ: Buổi họp");
   });
 
-  it("replies with a generic acknowledgement in a group for an 'ask' outcome, never the question (CLAUDE.md rule 9 / F8)", async () => {
+  it("replies in a group with the same reason text recorded for the pending question (F8)", async () => {
     const connection = seedConnection({ status: "connected" });
     const group = { id: crypto.randomUUID(), connection_id: connection.id, chat_id: "zgr-1" };
     const fake = createFakeSupabase({ connections: [connection], connection_groups: [group] });
@@ -248,11 +248,11 @@ describe("extraction confirmation replies (F8)", () => {
     expect(zaloMocks.sendMessage).toHaveBeenCalledWith(
       BOT_TOKEN,
       "zgr-1",
-      "Đã nhận tin nhắn, nhưng không thấy nội dung lịch nào để ghi nhận.",
+      "Chưa rõ: ambiguous time. Bạn xác nhận lại giúp mình nhé?",
     );
   });
 
-  it("replies with a generic acknowledgement when nothing schedule-related was extracted", async () => {
+  it("replies with a generic acknowledgement when nothing schedule-related was extracted (private)", async () => {
     const connection = seedConnection({ status: "connected", linked_chat_id: "chat-1" });
     const fake = createFakeSupabase({ connections: [connection] });
     setupDb(fake);
@@ -264,6 +264,23 @@ describe("extraction confirmation replies (F8)", () => {
     expect(zaloMocks.sendMessage).toHaveBeenCalledWith(
       BOT_TOKEN,
       "chat-1",
+      "Đã nhận tin nhắn, nhưng không thấy nội dung lịch nào để ghi nhận.",
+    );
+  });
+
+  it("replies with a generic acknowledgement when nothing schedule-related was extracted (group)", async () => {
+    const connection = seedConnection({ status: "connected" });
+    const group = { id: crypto.randomUUID(), connection_id: connection.id, chat_id: "zgr-1" };
+    const fake = createFakeSupabase({ connections: [connection], connection_groups: [group] });
+    setupDb(fake);
+    extractionMocks.applyExtraction.mockResolvedValue([]);
+
+    const res = await post(connection.id, "the-secret", groupMessage("Chào mọi người nha.", "zgr-1"));
+    expect(res.status).toBe(200);
+
+    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(
+      BOT_TOKEN,
+      "zgr-1",
       "Đã nhận tin nhắn, nhưng không thấy nội dung lịch nào để ghi nhận.",
     );
   });
