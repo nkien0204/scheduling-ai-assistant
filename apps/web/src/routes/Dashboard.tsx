@@ -1,32 +1,27 @@
 import { useEffect, useState } from "react";
-import { healthResponseSchema, meResponseSchema } from "@scheduling/shared";
+import { scheduleItemsListResponseSchema, type ScheduleItem } from "@scheduling/shared";
 import { getJson } from "../lib/api";
+import { NextUpPanel } from "../components/dashboard/NextUpPanel";
+import { WeekRhythm } from "../components/dashboard/WeekRhythm";
+import { MonthGrid } from "../components/dashboard/MonthGrid";
 
-// Placeholder for F4. For M1 this only proves sign-in and the API are wired together.
 export function Dashboard() {
-  const [apiStatus, setApiStatus] = useState("checking…");
-  const [me, setMe] = useState("checking…");
+  const [items, setItems] = useState<ScheduleItem[] | "loading" | "error">("loading");
 
   useEffect(() => {
-    getJson("/api/health", healthResponseSchema)
-      .then((r) => setApiStatus(`ok (${r.time})`))
-      .catch((e) => setApiStatus(`unreachable: ${(e as Error).message}`));
-    getJson("/api/me", meResponseSchema)
-      .then((r) => setMe(r.email ?? r.id))
-      .catch((e) => setMe(`error: ${(e as Error).message}`));
+    getJson("/api/schedule-items", scheduleItemsListResponseSchema)
+      .then((r) => setItems(r.items))
+      .catch(() => setItems("error"));
   }, []);
+
+  if (items === "loading") return <div className="page">Loading your schedule…</div>;
+  if (items === "error") return <div className="page error-text">Couldn't load your schedule.</div>;
 
   return (
     <div className="page">
-      <div className="panel-hero">
-        <h1>Dashboard</h1>
-        <p>Signed in as {me}</p>
-      </div>
-      <div className="panel">
-        <p>
-          API status: <span className="mono">{apiStatus}</span>
-        </p>
-      </div>
+      <NextUpPanel items={items} />
+      <WeekRhythm items={items} />
+      <MonthGrid items={items} />
     </div>
   );
 }

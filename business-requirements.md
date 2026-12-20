@@ -66,7 +66,7 @@ Status values: `Todo`, `In progress`, `Done`, `Blocked`. Change a status only wh
 | F1 | Sign-in and authorization | Must | In progress |
 | F2 | Connector management | Must | In progress |
 | F3 | Zalo message intake and schedule extraction | Must | In progress |
-| F4 | Dashboard | Must | Todo |
+| F4 | Dashboard | Must | In progress |
 | F5 | Chat with the assistant | Must | Todo |
 | F6 | Scheduled analysis and daily brief | Must | Todo |
 | F7 | Realtime schedule updates | Must | Todo |

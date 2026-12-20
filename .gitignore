@@ -8,3 +8,6 @@ dist/
 
 # Raw chat messages captured by the Zalo test script
 spikes/zalo/logs/
+
+# Real personal calendar data, used only as a local UI design reference
+/Personal Calendar.html

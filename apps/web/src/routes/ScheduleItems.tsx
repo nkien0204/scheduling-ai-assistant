@@ -5,25 +5,9 @@ import {
   DEFAULT_TIME_ZONE,
   type Connection,
   type ScheduleItem,
-  type ScheduleItemType,
 } from "@scheduling/shared";
 import { getJson } from "../lib/api";
-
-const TYPE_LABEL: Record<ScheduleItemType, string> = {
-  class: "Class",
-  exam: "Exam",
-  meeting: "Meeting",
-  presentation: "Presentation",
-  other: "Other",
-};
-
-const TYPE_COLOR: Record<ScheduleItemType, string> = {
-  class: "var(--c0)",
-  exam: "var(--c1)",
-  meeting: "var(--c2)",
-  presentation: "var(--c3)",
-  other: "var(--muted)",
-};
+import { TYPE_COLOR, TYPE_LABEL } from "../lib/scheduleDisplay";
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, {
   timeZone: DEFAULT_TIME_ZONE,
