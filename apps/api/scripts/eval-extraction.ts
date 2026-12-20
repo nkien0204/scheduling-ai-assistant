@@ -1,7 +1,7 @@
 // Manual eval of F3 extraction against the real Gemini API, using the fixed
 // fixture set in ../src/ai/extraction-fixtures.ts (business-requirements.md
 // §F3). This is NOT a vitest test and is never run by `npm test` or CI — it
-// makes one real, paid Gemini API call per fixture case (22 cases as of
+// makes one real, paid Gemini API call per fixture case (27 cases as of
 // writing), so it costs real money and must be run manually by whoever holds
 // the real GEMINI_API_KEY. No agent may run this (CLAUDE.md: secrets live in
 // env vars that only the person running the command loads).
@@ -27,6 +27,11 @@
 // - "ask" fixtures only check that the model asked at all, not its exact
 //   reason text (model phrasing varies) — the actual reason is printed for
 //   a human to judge.
+// - "query" fixtures (schedule Q&A, CLAUDE.md rule 9's confirmed exception)
+//   only check that the model recognized the question and resolved the
+//   right single day — not the actual cross-scope item list that answer
+//   would contain in production, which needs a real Supabase project (see
+//   apply-extraction.test.ts's "query" describe block for that coverage).
 
 import { GoogleGenAI } from "@google/genai";
 import { DEFAULT_TIME_ZONE } from "@scheduling/shared";
@@ -127,12 +132,13 @@ function applyActions(
       // The real "query" action answers from the full cross-scope schedule
       // via a live Supabase query (apply-extraction.ts's
       // answerScheduleQuery) — this script has no real DB to answer from
-      // (see the file header), so it only records which date the model
-      // resolved the question to, for a human to eyeball. No fixture
-      // exercises this yet; add an ExpectedOutcome "query" case and a real
-      // comparison here once one does.
+      // (see the file header), so it only checks which date the model
+      // resolved the question to (compare()'s "query" case), not the
+      // actual item list; that part is covered by
+      // apply-extraction.test.ts's "query" describe block instead.
       const dateParts = resolveDateExpression(action.date, getZonedNowParts(anchorNow, DEFAULT_TIME_ZONE));
-      summaries.push({ kind: "answered", dateLabel: `${dateParts.year}-${dateParts.month}-${dateParts.day}` });
+      const dateLabel = `${dateParts.year}-${pad2(dateParts.month)}-${pad2(dateParts.day)}`;
+      summaries.push({ kind: "answered", dateLabel });
       continue;
     }
 
@@ -158,6 +164,10 @@ function applyActions(
 
 function isoEqual(a: string, b: string): boolean {
   return new Date(a).getTime() === new Date(b).getTime();
+}
+
+function pad2(n: number): string {
+  return n.toString().padStart(2, "0");
 }
 
 function compare(c: ExtractionCase, summaries: AppliedSummary[]): { pass: boolean; detail: string } {
@@ -206,6 +216,14 @@ function compare(c: ExtractionCase, summaries: AppliedSummary[]): { pass: boolea
     case "cancel": {
       const cancelled = summaries.some((s) => s.kind === "cancelled" && s.ref === expected.updatesRefId);
       return cancelled ? { pass: true, detail: "ok" } : { pass: false, detail: `expected a cancel of ref "${expected.updatesRefId}"` };
+    }
+
+    case "query": {
+      const answered = summaries.find((s): s is Extract<AppliedSummary, { kind: "answered" }> => s.kind === "answered");
+      if (!answered) return { pass: false, detail: `expected a 'query' resolving to ${expected.date}` };
+      return answered.dateLabel === expected.date
+        ? { pass: true, detail: "ok (date resolution only — see file header for what this eval doesn't check)" }
+        : { pass: false, detail: `resolved to ${answered.dateLabel} != expected ${expected.date}` };
     }
 
     case "ask": {

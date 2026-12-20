@@ -344,4 +344,39 @@ describe("query", () => {
 
     expect(outcomes).toEqual([{ kind: "answered", text: "Không có lịch nào vào ngày 15/12." }]);
   });
+
+  it("answers the same way when the question itself came from a group (groupId set) — regression guard against the answer ever becoming group-scoped", async () => {
+    const fromGroup = seedScheduleItem({
+      group_id: "group-a",
+      title: "Họp nhóm",
+      start: "2026-12-14T02:00:00.000Z",
+      end: "2026-12-14T04:00:00.000Z",
+    });
+    const fromAnotherConnectionEntirely = seedScheduleItem({
+      connection_id: "conn-other",
+      group_id: "group-x",
+      title: "Thuyết trình",
+      start: "2026-12-14T07:00:00.000Z",
+      end: "2026-12-14T09:00:00.000Z",
+    });
+    const fake = createFakeSupabase({ schedule_items: [fromGroup, fromAnotherConnectionEntirely] });
+    setupDb(fake);
+    const actions = [rawAction({ action: "query", dateKind: "relativeDay", relativeOffsetDays: 0 })];
+
+    const outcomes = await applyExtraction({
+      gemini: stubGemini(actions),
+      model: "stub-model",
+      userId: USER,
+      connectionId: CONNECTION,
+      groupId: "group-a",
+      senderChatId: "chat-group-1",
+      text: "@Bot Trợ lí lịch trình Hôm nay có lịch gì không?",
+      anchorNow: ANCHOR,
+      timeZone: TZ,
+    });
+
+    expect(outcomes).toEqual([
+      { kind: "answered", text: "Lịch ngày 14/12:\n- Họp nhóm, 09:00-11:00\n- Thuyết trình, 14:00-16:00" },
+    ]);
+  });
 });

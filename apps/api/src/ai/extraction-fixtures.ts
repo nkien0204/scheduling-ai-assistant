@@ -31,6 +31,12 @@ export type ExpectedOutcome =
   | { kind: "cancel"; updatesRefId: string }
   // Date, time or matching item is unclear: assistant must ask, not guess (F3).
   | { kind: "ask"; reason: string }
+  // A direct question about existing items on one specific day — answered
+  // from the user's FULL stored schedule, not scoped like create/update/
+  // cancel (CLAUDE.md rule 9's confirmed exception; F3/F5). `date` is the
+  // resolved calendar date ("YYYY-MM-DD", in the default time zone) the
+  // question should be understood to be about.
+  | { kind: "query"; date: string }
   // Not schedule-related: zero items, and the text itself is not kept (F3).
   | { kind: "none" }
   // Same message delivered twice: no additional effect (F3 + CLAUDE.md rule 4).
@@ -339,5 +345,85 @@ export const extractionCases: ExtractionCase[] = [
       kind: "ask",
       reason: "no date given, and '7h' has no sáng/chiều/tối (am/pm) marker",
     },
+  },
+
+  // Schedule Q&A (F3/F5, CLAUDE.md rule 9's confirmed exception): a direct
+  // question about existing items, answered from the user's full schedule
+  // regardless of source. These fixtures only exercise the extraction layer
+  // (does the model recognize the question and resolve the right single
+  // day?) — the actual cross-scope DB answer is covered by
+  // apply-extraction.test.ts's "query" describe block, not by this eval
+  // (see eval-extraction.ts's "query" limitation note).
+  {
+    id: "query-today-vi",
+    source: "private",
+    sender: "linked_user",
+    text: "Hôm nay mình có lịch gì không?",
+    expected: { kind: "query", date: "2026-12-14" },
+  },
+  {
+    id: "query-tomorrow-en",
+    source: "private",
+    sender: "linked_user",
+    text: "What do I have tomorrow?",
+    expected: { kind: "query", date: "2026-12-15" },
+  },
+  {
+    id: "query-specific-date",
+    source: "private",
+    sender: "linked_user",
+    text: "Ngày 20/12/2026 mình có lịch gì không?",
+    expected: { kind: "query", date: "2026-12-20" },
+  },
+  {
+    id: "query-group-today",
+    note:
+      "A direct question also works from a group (and still answers from the user's FULL schedule, " +
+      "not just this group's own items) — carries the bot's display name like group-create does.",
+    source: "group",
+    groupId: "group-a",
+    sender: "other_group_member",
+    text: "@Bot Trợ lí lịch trình Hôm nay có lịch gì không?",
+    expected: { kind: "query", date: "2026-12-14" },
+  },
+  {
+    id: "query-range-falls-to-ask",
+    note: "V1 scope: a query spanning more than one day asks instead of guessing a single day.",
+    source: "private",
+    sender: "linked_user",
+    text: "Tuần này mình có những lịch gì?",
+    expected: {
+      kind: "ask",
+      reason: "question spans a range of days (a whole week), not one specific day",
+    },
+  },
+  {
+    id: "query-two-day-range-falls-to-ask",
+    note: "Same V1 limitation as query-range-falls-to-ask, but phrased as two named days rather than 'tuần này' — a different way of spanning more than one day.",
+    source: "private",
+    sender: "linked_user",
+    text: "Hôm nay với ngày mai mình có lịch gì không?",
+    expected: {
+      kind: "ask",
+      reason: "question spans two named days, not one specific day",
+    },
+  },
+  {
+    id: "query-no-date-at-all",
+    note: "Bare schedule question with no day reference whatsoever — must ask which day, not default to 'today'.",
+    source: "private",
+    sender: "linked_user",
+    text: "Mình có lịch gì không?",
+    expected: {
+      kind: "ask",
+      reason: "no date given — which day this question is about isn't clear",
+    },
+  },
+  {
+    id: "query-mixed-language",
+    source: "private",
+    sender: "linked_user",
+    text: "Mai mình có schedule gì không?",
+    expected: { kind: "query", date: "2026-12-15" },
   },
 ];
