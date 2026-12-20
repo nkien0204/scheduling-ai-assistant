@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet } from "react-router-dom";
 import type { Session } from "@supabase/supabase-js";
+import { AppNav } from "./AppNav";
 import { supabase } from "../lib/supabaseClient";
 
 // Every page except sign-in requires a session (F1).
@@ -17,5 +18,10 @@ export function ProtectedRoute() {
 
   if (session === "loading") return null;
   if (!session) return <Navigate to="/sign-in" replace />;
-  return <Outlet />;
+  return (
+    <>
+      <AppNav />
+      <Outlet />
+    </>
+  );
 }

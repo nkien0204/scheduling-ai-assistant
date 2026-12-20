@@ -76,10 +76,11 @@ function getGeminiModel(): { client: GoogleGenAI; model: string } {
 // CLAUDE.md rule 4 ("respond, then process in the background with
 // waitUntil"); without one, there's no early-termination risk, so just await.
 async function runInBackground(c: Context, run: () => Promise<void>): Promise<void> {
+  const guarded = () => run().catch((err) => console.error("applyExtraction failed:", err));
   try {
-    c.executionCtx.waitUntil(run());
+    c.executionCtx.waitUntil(guarded());
   } catch {
-    await run();
+    await guarded();
   }
 }
 
