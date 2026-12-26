@@ -126,3 +126,29 @@ export const rotateTokenWebhookError: UpdateConnectionResponse = {
 };
 
 export const groupLinkCodeSuccess = { code: "775310", expiresAt: "2026-12-10T02:20:00Z" };
+
+// F9: WhatsApp. No bot token; the backend returns the gateway config once.
+export const connectionWhatsappPending = connection({
+  id: "conn-wa-pending",
+  platform: "whatsapp",
+  status: "pending_link",
+  botDisplayName: null,
+});
+
+export const connectionWhatsappConnected = connection({
+  id: "conn-wa-connected",
+  platform: "whatsapp",
+  status: "connected",
+  botDisplayName: "+84900000001",
+  linkedChatId: "84900000002",
+});
+
+export const createWhatsappConnectionSuccess: CreateConnectionResponse = {
+  connection: connectionWhatsappPending,
+  linkCode: { code: "K7M2QX", expiresAt: "2026-12-10T02:15:00Z" },
+  gateway: { webhookUrl: "https://api.example.test/api/webhooks/whatsapp/conn-wa-pending", secret: "invented-secret-1" },
+};
+
+export const rotateGatewaySecretSuccess = {
+  gateway: { webhookUrl: "https://api.example.test/api/webhooks/whatsapp/conn-wa-connected", secret: "invented-secret-2" },
+};

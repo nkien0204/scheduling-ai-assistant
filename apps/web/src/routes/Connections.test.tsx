@@ -10,6 +10,9 @@ import {
   connectionConnectedThreeGroups,
   connectionPendingLink,
   connectionWebhookError,
+  connectionWhatsappConnected,
+  createWhatsappConnectionSuccess,
+  rotateGatewaySecretSuccess,
   createConnectionBadTokenError,
   createConnectionSuccess,
   rotateTokenBadTokenError,
@@ -222,5 +225,55 @@ describe("Connections", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => expect(screen.getByText("No connections yet.")).toBeInTheDocument());
+  });
+
+  // F9: WhatsApp connections go through the gateway, so no bot token.
+  it("creates a WhatsApp connection without a token and shows the gateway settings once", async () => {
+    const fetchMock = installFetchMock([
+      { method: "GET", match: (url) => url.endsWith("/api/connections"), respond: () => jsonResponse({ connections: [] }) },
+      {
+        method: "POST",
+        match: (url) => url.endsWith("/api/connections"),
+        respond: () => jsonResponse(createWhatsappConnectionSuccess, 201),
+      },
+    ]);
+
+    render(<Connections />);
+    await waitFor(() => expect(screen.getByText("No connections yet.")).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText("Platform"), { target: { value: "whatsapp" } });
+    expect(screen.queryByLabelText("Bot token")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+
+    await waitFor(() => expect(screen.getByText(createWhatsappConnectionSuccess.linkCode.code)).toBeInTheDocument());
+    expect(screen.getByText("Link your WhatsApp account")).toBeInTheDocument();
+    const settings = screen.getByLabelText("WhatsApp gateway settings");
+    expect(within(settings).getByText(/GATEWAY_SECRET=invented-secret-1/)).toBeInTheDocument();
+    expect(screen.getByText(/gateway not connected yet/)).toBeInTheDocument();
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect(JSON.parse(String(post[1]!.body))).toEqual({ platform: "whatsapp" });
+  });
+
+  it("rotates a WhatsApp gateway secret and shows the new one", async () => {
+    installFetchMock([
+      {
+        method: "GET",
+        match: (url) => url.endsWith("/api/connections"),
+        respond: () => jsonResponse({ connections: [connectionWhatsappConnected] }),
+      },
+      {
+        method: "POST",
+        match: (url) => url.endsWith(`/api/connections/${connectionWhatsappConnected.id}/gateway-secret`),
+        respond: () => jsonResponse(rotateGatewaySecretSuccess),
+      },
+    ]);
+
+    render(<Connections />);
+    await waitFor(() => expect(screen.getByText(/\+84900000001/)).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Replace token" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "New gateway secret" }));
+    await waitFor(() => expect(screen.getByText(/GATEWAY_SECRET=invented-secret-2/)).toBeInTheDocument());
   });
 });

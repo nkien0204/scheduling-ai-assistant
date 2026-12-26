@@ -49,11 +49,24 @@ export const connectionsListResponseSchema = z.object({
 });
 export type ConnectionsListResponse = z.infer<typeof connectionsListResponseSchema>;
 
-export const createConnectionRequestSchema = z.object({
-  platform: connectionPlatformSchema,
-  botToken: z.string().min(1),
-});
+// Zalo takes the bot token from Zalo Bot Manager. WhatsApp has no bot token:
+// the user runs the WhatsApp gateway (gateway/whatsapp/), which logs a spare
+// WhatsApp number in as a linked device and authenticates to the backend with
+// a secret the backend generates (F9).
+export const createConnectionRequestSchema = z.discriminatedUnion("platform", [
+  z.object({ platform: z.literal("zalo"), botToken: z.string().min(1) }),
+  z.object({ platform: z.literal("whatsapp") }),
+]);
 export type CreateConnectionRequest = z.infer<typeof createConnectionRequestSchema>;
+
+// F9: the two values the user puts into the WhatsApp gateway's config.
+// Returned only when the connection is created and when the secret is
+// rotated; never by any GET.
+export const whatsappGatewayConfigSchema = z.object({
+  webhookUrl: z.string(),
+  secret: z.string(),
+});
+export type WhatsappGatewayConfig = z.infer<typeof whatsappGatewayConfigSchema>;
 
 export const linkCodeSchema = z.object({
   code: z.string(),
@@ -65,11 +78,13 @@ export type LinkCode = z.infer<typeof linkCodeSchema>;
 export const createConnectionResponseSchema = z.object({
   connection: connectionSchema,
   linkCode: linkCodeSchema,
+  // WhatsApp only.
+  gateway: whatsappGatewayConfigSchema.optional(),
 });
 export type CreateConnectionResponse = z.infer<typeof createConnectionResponseSchema>;
 
 // PATCH: rotates the bot token (re-verifies with Zalo, re-registers the webhook).
-// Groups and linkedChatId are kept.
+// Groups and linkedChatId are kept. Zalo only; WhatsApp uses gateway-secret below.
 export const updateConnectionRequestSchema = z.object({
   botToken: z.string().min(1),
 });
@@ -79,6 +94,14 @@ export const updateConnectionResponseSchema = z.object({
   connection: connectionSchema,
 });
 export type UpdateConnectionResponse = z.infer<typeof updateConnectionResponseSchema>;
+
+// POST /api/connections/:id/gateway-secret (WhatsApp only) — replaces the
+// gateway secret, e.g. after it leaked or was lost. The old one stops working
+// immediately.
+export const gatewaySecretResponseSchema = z.object({
+  gateway: whatsappGatewayConfigSchema,
+});
+export type GatewaySecretResponse = z.infer<typeof gatewaySecretResponseSchema>;
 
 export const deleteConnectionRequestSchema = z.object({
   keepScheduleItems: z.boolean(),

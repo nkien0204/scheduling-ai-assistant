@@ -343,3 +343,110 @@ describe("group link codes", () => {
     expect(body.connection.groups).toHaveLength(0);
   });
 });
+
+// F9: WhatsApp connections have no bot token; the gateway authenticates with a
+// secret the backend generates and returns once.
+describe("WhatsApp connections", () => {
+  async function createWhatsapp(fake: FakeSupabaseClient) {
+    setupAuth(fake);
+    return app().request(
+      "/api/connections",
+      authed("token-a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platform: "whatsapp" }),
+      }),
+    );
+  }
+
+  it("creates a connection without asking Zalo, returning the link code and gateway config once", async () => {
+    const fake = createFakeSupabase();
+    const res = await createWhatsapp(fake);
+    expect(res.status).toBe(201);
+    const body = await json(res);
+
+    expect(body.connection.platform).toBe("whatsapp");
+    expect(body.connection.status).toBe("pending_link");
+    expect(body.connection.botDisplayName).toBeNull();
+    expect(body.linkCode.code).toMatch(/^[A-Z2-9]{6}$/);
+    expect(body.gateway.webhookUrl).toBe(`https://api.example.test/api/webhooks/whatsapp/${body.connection.id}`);
+    expect(zaloMocks.getMe).not.toHaveBeenCalled();
+
+    const row = fake.tables.connections![0]!;
+    expect(row.user_id).toBe(USER_A.id);
+    expect(row.webhook_secret).toBe(body.gateway.secret);
+    expect(decryptToken(row.encrypted_token as string)).toBe("");
+  });
+
+  it("never returns the gateway secret from GET", async () => {
+    const fake = createFakeSupabase();
+    const created = await json(await createWhatsapp(fake));
+    const res = await app().request("/api/connections", authed("token-a"));
+    const text = await res.text();
+    expect(text).not.toContain(created.gateway.secret);
+  });
+
+  it("still requires a bot token for Zalo", async () => {
+    setupAuth(createFakeSupabase());
+    const res = await app().request(
+      "/api/connections",
+      authed("token-a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platform: "zalo" }),
+      }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("rotates the gateway secret for its owner only, and only for WhatsApp", async () => {
+    const wa = seedConnection({ user_id: USER_A.id, platform: "whatsapp", webhook_secret: "old-secret" });
+    const zalo = seedConnection({ user_id: USER_A.id });
+    const fake = createFakeSupabase({ connections: [wa, zalo] });
+    setupAuth(fake);
+
+    const res = await app().request(`/api/connections/${wa.id}/gateway-secret`, authed("token-a", { method: "POST" }));
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.gateway.secret).not.toBe("old-secret");
+    expect(body.gateway.webhookUrl).toBe(`https://api.example.test/api/webhooks/whatsapp/${wa.id}`);
+    expect(fake.tables.connections!.find((r) => r.id === wa.id)!.webhook_secret).toBe(body.gateway.secret);
+
+    const otherUser = await app().request(`/api/connections/${wa.id}/gateway-secret`, authed("token-b", { method: "POST" }));
+    expect(otherUser.status).toBe(404);
+    const notWhatsapp = await app().request(`/api/connections/${zalo.id}/gateway-secret`, authed("token-a", { method: "POST" }));
+    expect(notWhatsapp.status).toBe(400);
+  });
+
+  it("refuses PATCH (bot token rotation) for WhatsApp", async () => {
+    const wa = seedConnection({ user_id: USER_A.id, platform: "whatsapp" });
+    setupAuth(createFakeSupabase({ connections: [wa] }));
+    const res = await app().request(
+      `/api/connections/${wa.id}`,
+      authed("token-a", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ botToken: "anything" }),
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(zaloMocks.getMe).not.toHaveBeenCalled();
+  });
+
+  it("deletes without calling Zalo", async () => {
+    const wa = seedConnection({ user_id: USER_A.id, platform: "whatsapp" });
+    const fake = createFakeSupabase({ connections: [wa] });
+    setupAuth(fake);
+    const res = await app().request(
+      `/api/connections/${wa.id}`,
+      authed("token-a", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keepScheduleItems: true }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(fake.tables.connections).toHaveLength(0);
+    expect(zaloMocks.deleteWebhook).not.toHaveBeenCalled();
+  });
+});

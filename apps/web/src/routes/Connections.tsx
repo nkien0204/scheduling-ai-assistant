@@ -3,11 +3,13 @@ import { z } from "zod";
 import {
   connectionsListResponseSchema,
   createConnectionResponseSchema,
+  gatewaySecretResponseSchema,
   groupLinkCodeResponseSchema,
   updateConnectionResponseSchema,
   type Connection,
   type ConnectionPlatform,
   type LinkCode,
+  type WhatsappGatewayConfig,
 } from "@scheduling/shared";
 import { deleteJson, getJson, patchJson, postJson } from "../lib/api";
 
@@ -57,13 +59,49 @@ function LinkCodePanel({ title, instructions, code }: { title: string; instructi
   );
 }
 
+// F9: the two values for the WhatsApp gateway's config file. The backend shows
+// the secret only here (on create or rotate), never again.
+function GatewayConfigPanel({ config }: { config: WhatsappGatewayConfig }) {
+  const [copied, setCopied] = useState(false);
+  const envText = `GATEWAY_URL=${config.webhookUrl}\nGATEWAY_SECRET=${config.secret}`;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(envText);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <div className="panel" style={{ borderColor: "var(--c0)" }} aria-label="WhatsApp gateway settings">
+      <p style={{ marginTop: 0, fontWeight: 600 }}>WhatsApp gateway settings</p>
+      <p>
+        Put these two lines in the gateway's <span className="mono">.env</span> file (see{" "}
+        <span className="mono">gateway/whatsapp/README.md</span>), start it, and scan the QR code with the WhatsApp app
+        on the spare phone. The secret is shown only now.
+      </p>
+      <pre className="mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: "0 0 10px" }}>
+        {envText}
+      </pre>
+      <button type="button" onClick={copy}>
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
 export function Connections() {
   const [connections, setConnections] = useState<Connection[] | "loading" | "error">("loading");
   const [platform, setPlatform] = useState<ConnectionPlatform>("zalo");
   const [botToken, setBotToken] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [newLinkCode, setNewLinkCode] = useState<{ connectionId: string; code: LinkCode } | null>(null);
+  const [newLinkCode, setNewLinkCode] = useState<{
+    connectionId: string;
+    platform: ConnectionPlatform;
+    code: LinkCode;
+  } | null>(null);
+  const [gatewayByConnection, setGatewayByConnection] = useState<Record<string, WhatsappGatewayConfig>>({});
   const [groupCodeByConnection, setGroupCodeByConnection] = useState<Record<string, LinkCode>>({});
   const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [rotateToken, setRotateToken] = useState("");
@@ -87,11 +125,13 @@ export function Connections() {
     try {
       const result = await postJson(
         "/api/connections",
-        { platform, botToken },
+        platform === "whatsapp" ? { platform } : { platform, botToken },
         createConnectionResponseSchema,
       );
       setConnections((prev) => (prev === "loading" || prev === "error" ? [result.connection] : [...prev, result.connection]));
-      setNewLinkCode({ connectionId: result.connection.id, code: result.linkCode });
+      setNewLinkCode({ connectionId: result.connection.id, platform: result.connection.platform, code: result.linkCode });
+      const gateway = result.gateway;
+      if (gateway) setGatewayByConnection((prev) => ({ ...prev, [result.connection.id]: gateway }));
       setBotToken("");
     } catch (e) {
       setCreateError((e as Error).message);
@@ -152,6 +192,20 @@ export function Connections() {
     }
   }
 
+  async function handleRotateGatewaySecret(connectionId: string) {
+    setActionError(null);
+    try {
+      const result = await postJson(
+        `/api/connections/${connectionId}/gateway-secret`,
+        undefined,
+        gatewaySecretResponseSchema,
+      );
+      setGatewayByConnection((prev) => ({ ...prev, [connectionId]: result.gateway }));
+    } catch (e) {
+      setActionError((e as Error).message);
+    }
+  }
+
   async function handleDelete(connectionId: string) {
     setActionError(null);
     try {
@@ -168,7 +222,7 @@ export function Connections() {
     <div className="page">
       <div className="panel-hero">
         <h1>Connections</h1>
-        <p>Link a Zalo bot to collect schedule messages from chats.</p>
+        <p>Link a Zalo bot or a WhatsApp number to collect schedule messages from chats.</p>
       </div>
 
       <div className="panel">
@@ -191,30 +245,46 @@ export function Connections() {
             }}
           >
             <option value="zalo">Zalo</option>
-            <option value="whatsapp" disabled>
-              WhatsApp (coming soon)
-            </option>
+            <option value="whatsapp">WhatsApp</option>
           </select>
-          <label htmlFor="bot-token">Bot token</label>
-          <input
-            id="bot-token"
-            type="password"
-            required
-            value={botToken}
-            onChange={(e) => setBotToken(e.target.value)}
-            placeholder="From Zalo's BotFather-equivalent"
-          />
+          {platform === "zalo" ? (
+            <>
+              <label htmlFor="bot-token">Bot token</label>
+              <input
+                id="bot-token"
+                type="password"
+                required
+                value={botToken}
+                onChange={(e) => setBotToken(e.target.value)}
+                placeholder="From Zalo's BotFather-equivalent"
+              />
+            </>
+          ) : (
+            <p style={{ color: "var(--muted)" }}>
+              WhatsApp works through a small gateway program you run with a spare WhatsApp number (not your main
+              one): it logs that number in like WhatsApp Web and forwards messages here. WhatsApp doesn't officially
+              allow this for personal accounts, so the number can be banned.
+            </p>
+          )}
           {createError && <p className="error-text">{createError}</p>}
           <button type="submit" disabled={creating}>
-            {creating ? "Checking with Zalo…" : "Add connection"}
+            {creating ? (platform === "zalo" ? "Checking with Zalo…" : "Creating…") : "Add connection"}
           </button>
         </form>
       </div>
 
+      {newLinkCode && newLinkCode.platform === "whatsapp" && gatewayByConnection[newLinkCode.connectionId] && (
+        <GatewayConfigPanel config={gatewayByConnection[newLinkCode.connectionId]!} />
+      )}
+
       {newLinkCode && (
         <LinkCodePanel
-          title="Link your Zalo account"
-          instructions="Send this code to the bot in a private chat to link your account."
+          title={newLinkCode.platform === "whatsapp" ? "Link your WhatsApp account" : "Link your Zalo account"}
+          instructions={
+            newLinkCode.platform === "whatsapp"
+              ? "Once the gateway is running, send this code from your own WhatsApp to the bot's number in a private chat."
+              : "Send this code to the bot in a private chat to link your account."
+          }
           code={newLinkCode.code}
         />
       )}
@@ -235,6 +305,9 @@ export function Connections() {
                   {connection.platform === "zalo" ? "Zalo" : "WhatsApp"}
                   {connection.botDisplayName && (
                     <span style={{ color: "var(--muted)", fontWeight: 400 }}> — {connection.botDisplayName}</span>
+                  )}
+                  {connection.platform === "whatsapp" && !connection.botDisplayName && (
+                    <span style={{ color: "var(--muted)", fontWeight: 400 }}> — gateway not connected yet</span>
                   )}
                 </h3>
                 <StatusBadge connection={connection} />
@@ -277,34 +350,43 @@ export function Connections() {
                 </>
               )}
 
-              <div style={{ marginTop: 14 }}>
-                {rotatingId === connection.id ? (
-                  <>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <input
-                        type="password"
-                        placeholder="New bot token"
-                        value={rotateToken}
-                        onChange={(e) => setRotateToken(e.target.value)}
-                        style={{ marginBottom: 0 }}
-                      />
-                      <button onClick={() => handleRotateToken(connection.id)}>Save</button>
-                      <button
-                        onClick={() => {
-                          setRotatingId(null);
-                          setRotateToken("");
-                          setRotateError(null);
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                    {rotateError && <p className="error-text">{rotateError}</p>}
-                  </>
-                ) : (
-                  <button onClick={() => setRotatingId(connection.id)}>Replace token</button>
-                )}
-              </div>
+              {connection.platform === "whatsapp" ? (
+                <div style={{ marginTop: 14 }}>
+                  {gatewayByConnection[connection.id] && newLinkCode?.connectionId !== connection.id && (
+                    <GatewayConfigPanel config={gatewayByConnection[connection.id]!} />
+                  )}
+                  <button onClick={() => handleRotateGatewaySecret(connection.id)}>New gateway secret</button>
+                </div>
+              ) : (
+                <div style={{ marginTop: 14 }}>
+                  {rotatingId === connection.id ? (
+                    <>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <input
+                          type="password"
+                          placeholder="New bot token"
+                          value={rotateToken}
+                          onChange={(e) => setRotateToken(e.target.value)}
+                          style={{ marginBottom: 0 }}
+                        />
+                        <button onClick={() => handleRotateToken(connection.id)}>Save</button>
+                        <button
+                          onClick={() => {
+                            setRotatingId(null);
+                            setRotateToken("");
+                            setRotateError(null);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      {rotateError && <p className="error-text">{rotateError}</p>}
+                    </>
+                  ) : (
+                    <button onClick={() => setRotatingId(connection.id)}>Replace token</button>
+                  )}
+                </div>
+              )}
 
               {deletingId === connection.id ? (
                 <div style={{ marginTop: 14 }}>
