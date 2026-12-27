@@ -26,7 +26,7 @@ WhatsApp chat ──> gateway (this folder, runs on your machine or a small serv
    ```
 3. Terminal hiện mã QR (cũng lưu ở `qr.png`). Trên **điện thoại SIM phụ**: WhatsApp → **Thiết bị đã liên kết** → **Liên kết thiết bị** → quét mã.
 4. Web app đổi từ "gateway not connected yet" sang số của SIM phụ.
-5. Từ **số chính** của bạn, nhắn riêng cho số SIM phụ đúng mã liên kết. Bot trả lời xác nhận, từ đó tin nhắn riêng của bạn được đưa vào lịch.
+5. Từ **số chính** của bạn, nhắn riêng cho số SIM phụ đúng mã liên kết. Bot không trả lời tin này; thẻ kết nối trên web chuyển sang "Connected" là xong. Từ đó tin nhắn riêng của bạn được đưa vào lịch.
 6. Dùng trong nhóm: thêm số SIM phụ vào nhóm, bấm **Get group link code** trên web, rồi trong nhóm **tag bot kèm mã** (`@số bot K7M2QX`). Sau đó bot chỉ xử lý tin có tag nó hoặc trả lời tin của nó.
 
 Giữ cổng chạy liên tục (máy tính để bật, hoặc VPS nhỏ với `pm2`/`systemd`). Tắt rồi bật lại thì không cần quét QR lại; phiên đăng nhập nằm trong thư mục `auth/`, hãy giữ nó như mật khẩu.
@@ -43,7 +43,7 @@ Giữ cổng chạy liên tục (máy tính để bật, hoặc VPS nhỏ với 
    Paste `GATEWAY_URL` and `GATEWAY_SECRET` into `.env` yourself. Agents must not read or edit `.env` files (CLAUDE.md, Secrets and data).
 3. `npm start`, then scan the QR code with the spare phone: WhatsApp → **Linked devices** → **Link a device**. The QR code is also written to `qr.png`.
 4. The connection card in the app shows the bot's number once the gateway has said hello.
-5. From your main number, send the link code to the bot's number in a private chat. For a group, add the bot's number to the group, click **Get group link code** on the card, and tag the bot with that code in the group.
+5. From your main number, send the link code to the bot's number in a private chat. The bot doesn't reply to it; the card in the app turns "Connected". For a group, add the bot's number to the group, click **Get group link code** on the card, and tag the bot with that code in the group.
 
 Lost the secret, or think it leaked? Click **New gateway secret** on the connection card, put the new value in `.env` and restart the gateway. The old secret stops working immediately.
 
