@@ -144,6 +144,24 @@ describe("private chat linking (F2)", () => {
     expect(extractionMocks.applyExtraction).not.toHaveBeenCalled();
   });
 
+  it("finds the code among other words in the message", async () => {
+    const conn = seedConnection({ private_link_code_hash: hashOneTimeCode("ABC234"), private_link_code_expires_at: futureExpiry() });
+    const fake = createFakeSupabase({ connections: [conn] });
+    setupDb(fake);
+
+    await post(conn.id, SECRET, privateMessage("Mã của tôi: abc234."));
+    expect(fake.tables.connections![0]!.linked_chat_id).toBe(USER_NUMBER);
+  });
+
+  it("checks only the first three code-shaped words, so one message can't try many codes", async () => {
+    const conn = seedConnection({ private_link_code_hash: hashOneTimeCode("ABC234"), private_link_code_expires_at: futureExpiry() });
+    const fake = createFakeSupabase({ connections: [conn] });
+    setupDb(fake);
+
+    await post(conn.id, SECRET, privateMessage("AAAAAA BBBBBB CCCCCC ABC234"));
+    expect(fake.tables.connections![0]!.linked_chat_id).toBeNull();
+  });
+
   it("ignores private messages from anyone but the linked user", async () => {
     const conn = seedConnection({ status: "connected", linked_chat_id: USER_NUMBER });
     setupDb(createFakeSupabase({ connections: [conn] }));
@@ -242,6 +260,20 @@ describe("groups (F2 + F3)", () => {
     expect(fake.tables.connection_groups).toHaveLength(1);
     expect(fake.tables.connection_groups![0]!.chat_id).toBe(GROUP_JID);
     expect(fake.tables.connections![0]!.group_link_code_hash).toBeNull();
+  });
+
+  it("links a group when a tag the gateway couldn't strip is left in front of the code", async () => {
+    const conn = seedConnection({
+      status: "connected",
+      linked_chat_id: USER_NUMBER,
+      group_link_code_hash: hashOneTimeCode("GRP789"),
+      group_link_code_expires_at: futureExpiry(),
+    });
+    const fake = createFakeSupabase({ connections: [conn], connection_groups: [] });
+    setupDb(fake);
+
+    await post(conn.id, SECRET, groupMessage("@201234567890123 grp789"));
+    expect(fake.tables.connection_groups).toHaveLength(1);
   });
 
   it("extracts from a linked group with the group's id and replies in the group", async () => {

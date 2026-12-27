@@ -11,7 +11,7 @@ import { ZaloClient } from "../connectors/zalo/client.js";
 import { decryptToken } from "../lib/crypto.js";
 import type { ExtractionOutcome } from "../schedule/apply-extraction.js";
 import { applyExtraction } from "../schedule/apply-extraction.js";
-import { hashOneTimeCode, isCodeExpired, safeEqual } from "../lib/one-time-code.js";
+import { matchesOneTimeCode, safeEqual } from "../lib/one-time-code.js";
 import { getServiceClient } from "../lib/supabase.js";
 
 const MAX_GROUPS = 3;
@@ -200,9 +200,11 @@ async function handleIncoming(
 
   if (chatType === "PRIVATE") {
     if (!connection.linked_chat_id) {
-      const codeMatches =
-        safeEqual(connection.private_link_code_hash, hashOneTimeCode(text)) &&
-        !isCodeExpired(connection.private_link_code_expires_at);
+      const codeMatches = matchesOneTimeCode(
+        connection.private_link_code_hash,
+        connection.private_link_code_expires_at,
+        text,
+      );
       if (codeMatches) {
         await db
           .from("connections")
@@ -256,9 +258,7 @@ async function handleIncoming(
     return null;
   }
 
-  const codeMatches =
-    safeEqual(connection.group_link_code_hash, hashOneTimeCode(text)) &&
-    !isCodeExpired(connection.group_link_code_expires_at);
+  const codeMatches = matchesOneTimeCode(connection.group_link_code_hash, connection.group_link_code_expires_at, text);
   const groupLinked = codeMatches && (existingGroups ?? []).length < MAX_GROUPS;
   if (groupLinked) {
     await db.from("connection_groups").insert({ connection_id: connection.id, chat_id: chatId, name: null });

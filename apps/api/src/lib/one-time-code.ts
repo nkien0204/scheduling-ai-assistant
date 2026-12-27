@@ -19,6 +19,24 @@ export function hashOneTimeCode(code: string): string {
   return createHash("sha256").update(code.trim().toUpperCase()).digest("hex");
 }
 
+// A user may send the code with other words around it ("mã: ABC234", or a
+// tag the connector couldn't strip, like a WhatsApp linked-id mention). Look
+// at only the first few code-shaped words, so one message can't try many codes.
+const MAX_CODE_CANDIDATES = 3;
+
+export function codeCandidates(text: string): string[] {
+  return text
+    .split(/\s+/)
+    .map((word) => word.replace(/^[^0-9A-Za-z]+|[^0-9A-Za-z]+$/g, ""))
+    .filter((word) => word.length === CODE_LENGTH && /^[0-9A-Za-z]+$/.test(word))
+    .slice(0, MAX_CODE_CANDIDATES);
+}
+
+export function matchesOneTimeCode(hash: string | null, expiresAt: string | null, text: string): boolean {
+  if (!hash || isCodeExpired(expiresAt)) return false;
+  return codeCandidates(text).some((word) => safeEqual(hash, hashOneTimeCode(word)));
+}
+
 export function isCodeExpired(expiresAt: string | null): boolean {
   if (!expiresAt) return true;
   return new Date(expiresAt).getTime() < Date.now();
