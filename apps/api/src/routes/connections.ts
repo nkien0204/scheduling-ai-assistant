@@ -1,15 +1,17 @@
 import { randomBytes } from "node:crypto";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import {
   connectionsListResponseSchema,
   createConnectionRequestSchema,
   createConnectionResponseSchema,
   deleteConnectionRequestSchema,
+  gatewaySecretResponseSchema,
   groupLinkCodeResponseSchema,
   updateConnectionRequestSchema,
   updateConnectionResponseSchema,
   type Connection,
 } from "@scheduling/shared";
+import { gatewayWebhookUrlFor } from "../connectors/whatsapp/gateway.js";
 import { ZaloApiError, ZaloClient } from "../connectors/zalo/client.js";
 import { decryptToken, encryptToken } from "../lib/crypto.js";
 import { generateOneTimeCode, hashOneTimeCode } from "../lib/one-time-code.js";
@@ -23,6 +25,8 @@ type ConnectionRow = {
   platform: "zalo" | "whatsapp";
   status: "pending_link" | "connected" | "error";
   error_reason: string | null;
+  // Zalo: the bot token. WhatsApp has no token; the column (NOT NULL) holds
+  // an encrypted empty string so the schema needs no change for F9.
   encrypted_token: string;
   bot_display_name: string | null;
   webhook_secret: string;
@@ -50,6 +54,10 @@ function webhookUrlFor(connectionId: string): string {
   const base = process.env.API_PUBLIC_URL;
   if (!base) throw new Error("Missing required env var: API_PUBLIC_URL");
   return `${base.replace(/\/$/, "")}/api/webhooks/zalo/${connectionId}`;
+}
+
+function newWebhookSecret(): string {
+  return randomBytes(24).toString("base64url");
 }
 
 function zaloErrorMessage(err: unknown, fallback: string): string {
@@ -88,11 +96,10 @@ connectionsRouter.post("/", async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = createConnectionRequestSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: "Invalid request body" }, 400);
-  const { platform, botToken } = parsed.data;
-
-  if (platform !== "zalo") {
-    return c.json({ error: "WhatsApp is not available yet" }, 400);
+  if (parsed.data.platform === "whatsapp") {
+    return createWhatsappConnection(c, user.id);
   }
+  const { platform, botToken } = parsed.data;
 
   const zalo = new ZaloClient(botToken);
   let me: Awaited<ReturnType<typeof zalo.getMe>>;
@@ -103,7 +110,7 @@ connectionsRouter.post("/", async (c) => {
   }
 
   const db = getServiceClient();
-  const webhookSecret = randomBytes(24).toString("base64url");
+  const webhookSecret = newWebhookSecret();
   const { code, expiresAt } = generateOneTimeCode();
 
   const { data: inserted, error: insertError } = await db
@@ -171,6 +178,9 @@ connectionsRouter.patch("/:id", async (c) => {
     return c.json({ error: "Failed to load connection" }, 500);
   }
   if (!existing) return c.json({ error: "Connection not found" }, 404);
+  if (existing.platform === "whatsapp") {
+    return c.json({ error: "A WhatsApp connection has no bot token; rotate its gateway secret instead" }, 400);
+  }
 
   const zalo = new ZaloClient(parsed.data.botToken);
   let me: Awaited<ReturnType<typeof zalo.getMe>>;
@@ -180,7 +190,7 @@ connectionsRouter.patch("/:id", async (c) => {
     return c.json({ error: zaloErrorMessage(err, "Zalo rejected the bot token") }, 422);
   }
 
-  const webhookSecret = randomBytes(24).toString("base64url");
+  const webhookSecret = newWebhookSecret();
   try {
     await zalo.setWebhook(webhookUrlFor(existing.id), webhookSecret);
   } catch (err) {
@@ -248,13 +258,17 @@ connectionsRouter.delete("/:id", async (c) => {
   }
   if (!existing) return c.json({ error: "Connection not found" }, 404);
 
-  try {
-    const zalo = new ZaloClient(decryptToken(existing.encrypted_token));
-    await zalo.deleteWebhook();
-  } catch {
-    // Best-effort: the bot token may already be invalid. Still remove our
-    // own record of the connection and its secret below.
+  if (existing.platform === "zalo") {
+    try {
+      const zalo = new ZaloClient(decryptToken(existing.encrypted_token));
+      await zalo.deleteWebhook();
+    } catch {
+      // Best-effort: the bot token may already be invalid. Still remove our
+      // own record of the connection and its secret below.
+    }
   }
+  // WhatsApp: deleting the row is enough — the gateway's secret stops
+  // matching any connection, so its calls are rejected from now on.
 
   if (!parsed.data.keepScheduleItems) {
     // Schedule items belong to F3's schema; deleting them here is a no-op
@@ -337,3 +351,79 @@ connectionsRouter.delete("/:id/groups/:groupId", async (c) => {
   const groups = await fetchGroups([id]);
   return c.json(updateConnectionResponseSchema.parse({ connection: toConnection(existing, groups) }));
 });
+
+// F9: replaces a WhatsApp connection's gateway secret. Shown once, like on
+// creation; the gateway keeps working only after its config is updated.
+connectionsRouter.post("/:id/gateway-secret", async (c) => {
+  const user = c.get("user");
+  const id = c.req.param("id");
+
+  const db = getServiceClient();
+  const { data: existing, error: loadError } = await db
+    .from("connections")
+    .select("*")
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (loadError) {
+    console.error("POST /api/connections/:id/gateway-secret load failed:", loadError);
+    return c.json({ error: "Failed to load connection" }, 500);
+  }
+  if (!existing) return c.json({ error: "Connection not found" }, 404);
+  if (existing.platform !== "whatsapp") {
+    return c.json({ error: "Only WhatsApp connections have a gateway secret" }, 400);
+  }
+
+  const webhookSecret = newWebhookSecret();
+  const { error: updateError } = await db
+    .from("connections")
+    .update({ webhook_secret: webhookSecret })
+    .eq("id", id)
+    .eq("user_id", user.id);
+  if (updateError) {
+    console.error("POST /api/connections/:id/gateway-secret update failed:", updateError);
+    return c.json({ error: "Failed to rotate the gateway secret" }, 500);
+  }
+
+  return c.json(
+    gatewaySecretResponseSchema.parse({ gateway: { webhookUrl: gatewayWebhookUrlFor(id), secret: webhookSecret } }),
+  );
+});
+
+// F9: a WhatsApp connection starts with nothing to verify (no bot token).
+// The user copies the returned gateway config into the gateway program, which
+// then reports the bot's number (hello) and forwards messages; linking with
+// the one-time code works exactly as for Zalo.
+async function createWhatsappConnection(c: Context, userId: string) {
+  const db = getServiceClient();
+  const webhookSecret = newWebhookSecret();
+  const { code, expiresAt } = generateOneTimeCode();
+
+  const { data: inserted, error: insertError } = await db
+    .from("connections")
+    .insert({
+      user_id: userId,
+      platform: "whatsapp",
+      status: "pending_link",
+      encrypted_token: encryptToken(""),
+      bot_display_name: null,
+      webhook_secret: webhookSecret,
+      private_link_code_hash: hashOneTimeCode(code),
+      private_link_code_expires_at: expiresAt,
+    })
+    .select("*")
+    .single();
+  if (insertError || !inserted) {
+    console.error("POST /api/connections (whatsapp) insert failed:", insertError);
+    return c.json({ error: "Failed to create connection" }, 500);
+  }
+
+  return c.json(
+    createConnectionResponseSchema.parse({
+      connection: toConnection(inserted, []),
+      linkCode: { code, expiresAt },
+      gateway: { webhookUrl: gatewayWebhookUrlFor(inserted.id), secret: webhookSecret },
+    }),
+    201,
+  );
+}

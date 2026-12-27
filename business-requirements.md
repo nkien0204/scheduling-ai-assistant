@@ -56,6 +56,7 @@ Sources: [Zalo Bot home, pricing and FAQ](https://bot.zaloplatforms.com/) · [Cr
 - Outside a 24-hour window after the user's last message, a business can send only template messages, so the daily brief will probably need a template. ([Pricing](https://developers.facebook.com/docs/whatsapp/pricing))
 - The documentation we read describes no access to a user's existing personal chats.
 - **Policy risk:** press reports say Meta has barred general-purpose AI assistants from the WhatsApp Business API since 2026-01-15, while allowing AI that supports a business's own service. We have not checked Meta's own terms. ([TechCrunch](https://techcrunch.com/2025/10/18/whatssapp-changes-its-terms-to-bar-general-purpose-chatbots-from-its-platform))
+- **Demo route (Q6):** each user runs a small gateway (`gateway/whatsapp/`) that logs a spare personal number in as a linked device, like WhatsApp Web, with the unofficial Baileys library. WhatsApp's terms don't allow automating a personal account, so the number can be banned. Demo only; never a user's main number.
 
 ## 4. Features
 
@@ -71,7 +72,7 @@ Status values: `Todo`, `In progress`, `Done`, `Blocked`. Change a status only wh
 | F6 | Scheduled analysis and daily brief | Must | Todo |
 | F7 | Realtime schedule updates | Must | Todo |
 | F8 | Notifications | Must | Todo |
-| F9 | WhatsApp connector | Should | Blocked (policy check) |
+| F9 | WhatsApp connector | Should | In progress |
 
 ### F1. Sign-in and authorization
 - A user can sign up, sign in and sign out.
@@ -79,7 +80,7 @@ Status values: `Todo`, `In progress`, `Done`, `Blocked`. Change a status only wh
 - A user can never read or change another user's data; an automated test proves this with two accounts.
 
 ### F2. Connector management
-- A user can create, view, update and delete a connection. Zalo is selectable; WhatsApp shows "coming soon" until F9.
+- A user can create, view, update and delete a connection. Zalo and WhatsApp are selectable (WhatsApp through the gateway, see F9).
 - Creating a Zalo connection takes a bot token, checks it with Zalo, and registers the webhook.
 - Each user connects their own bot.
 - The app shows a one-time code. The user sends it to the bot in a private chat, which links their Zalo account to the connection.
@@ -139,7 +140,9 @@ Works on phone and desktop, in light and dark mode.
 
 ### F9. WhatsApp connector
 - Same behavior as F2, F3 and F8, through the same connector interface.
-- Start only after Meta's current terms have been read and allow our use.
+- Works through the user's own gateway and a spare number (Q6). Creating a connection shows the gateway URL and secret once; the user can replace the secret.
+- The app says, before a user creates a WhatsApp connection, that the number can be banned and should be a spare one.
+- Not yet checked with a real number. F8's proactive messages need a way for the backend to reach the gateway; not built yet.
 
 ## 5. Non-functional requirements
 
@@ -168,7 +171,7 @@ Works on phone and desktop, in light and dark mode.
 | Q3 | When a user tags the bot in reply to a group message, does the bot receive the quoted text? | Spike | No |
 | Q4 | Can our bot join a group and receive messages that tag it? | Confirmed 2026-12-19 | Yes. It can also post in the group |
 | Q5 | What does Zalo's proactive messaging policy allow for a daily brief? | Product owner + spike | One brief a day to a linked user is fine |
-| Q6 | Do Meta's current terms allow this app on WhatsApp? | Product owner | Not confirmed, so F9 stays blocked |
+| Q6 | Do Meta's current terms allow this app on WhatsApp? | Product owner | Business API not checked. Decided 2026-12-27: for the demo, use an unofficial gateway on a spare personal number and accept the ban risk (see WhatsApp) |
 | Q7 | Is an admin role needed? | Product owner | No; every user manages only their own data |
 | Q8 | What are the course deadline, rubric and AI-use rules? | Product owner | Not provided yet |
 | Q9 | Can two users' bots be in the same group? If not, how do classmates share one group? | Spike | Yes, but the sender must tag each bot, so the demo uses one connected user per group |

@@ -299,3 +299,18 @@ describe("extraction confirmation replies (F8)", () => {
     );
   });
 });
+
+describe("duplicate delivery (F3: a retried webhook has no additional effect)", () => {
+  it("processes a re-delivered Zalo message only once", async () => {
+    const connection = seedConnection({ status: "connected", linked_chat_id: "chat-1" });
+    const fake = createFakeSupabase({ connections: [connection] });
+    setupDb(fake);
+
+    await post(connection.id, "the-secret", privateMessage("Họp 9h mai"));
+    await post(connection.id, "the-secret", privateMessage("Họp 9h mai"));
+
+    expect(extractionMocks.applyExtraction).toHaveBeenCalledTimes(1);
+    expect(zaloMocks.sendMessage).toHaveBeenCalledTimes(1);
+    expect(fake.tables.raw_messages).toHaveLength(1);
+  });
+});

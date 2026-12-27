@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 type Row = Record<string, unknown>;
 type Tables = Record<string, Row[]>;
 type Filter = { col: string; op: "eq" | "in"; value: unknown };
-type QueryResult = { data: unknown; error: { message: string } | null };
+type QueryResult = { data: unknown; error: { message: string; code?: string } | null };
 
 // Real Postgres returns null (not undefined) for any nullable column an insert
 // didn't set. This fake has no table schema to derive that from generically,
@@ -30,6 +30,14 @@ const NULLABLE_COLUMN_DEFAULTS: Record<string, Row> = {
   connection_groups: {
     name: null,
   },
+};
+
+// Unique constraints from supabase/migrations that routes rely on (the
+// webhook dedup depends on raw_messages' key). An insert that breaks one fails
+// with Postgres' unique_violation code, like the real database.
+const UNIQUE_KEYS: Record<string, string[][]> = {
+  raw_messages: [["connection_id", "zalo_message_id"]],
+  connection_groups: [["connection_id", "chat_id"]],
 };
 
 function matches(row: Row, filters: Filter[]): boolean {
@@ -102,6 +110,12 @@ class FakeQueryBuilder implements PromiseLike<QueryResult> {
     const now = new Date().toISOString();
 
     if (this.op === "insert") {
+      const duplicate = (UNIQUE_KEYS[this.table] ?? []).some((cols) =>
+        rows.some((r) => cols.every((col) => r[col] === this.payload?.[col])),
+      );
+      if (duplicate) {
+        return { data: null, error: { message: "duplicate key value violates unique constraint", code: "23505" } };
+      }
       const row: Row = {
         id: randomUUID(),
         created_at: now,
