@@ -45,7 +45,17 @@ async function beat() {
 }
 
 const sendPaced = paced(async (jid, text, quoted) => {
-  const msg = await sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
+  let msg;
+  try {
+    msg = await sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
+  } catch (e) {
+    // A quoted reply can be refused in some groups (for example when the
+    // sender is addressed by a hidden linked id); the reply still matters more
+    // than the quote, so send it plain.
+    if (!quoted) throw e;
+    say("Quoted reply failed (" + (e?.message || e) + "), sending it without the quote.");
+    msg = await sock.sendMessage(jid, { text });
+  }
   remember(msg);
 }, 800);
 
