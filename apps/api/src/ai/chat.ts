@@ -55,8 +55,8 @@ Give times in 24-hour startHour/startMinute and endHour/endMinute.
 
 Actions:
 - "query": a question about the schedule. Either
-  - a period: dateKind + its fields for the first day, and queryDays for how many days it covers (one day = 1; a week = Monday with queryDays 7; at most 31), or
-  - specific items (e.g. "when is my next exam?", "where is the OS class?"): queryItemRefs with the refs of every item that answers it, or an empty list if none does.
+  - a period: dateKind + its fields for the first day, and queryDays for how many days it covers (one day = 1; a week = Monday with queryDays 7; at most 31), with queryItemRefs null. A general question with no period ("what's on my schedule?", "mình có lịch gì không?") covers the 31 days from today, or
+  - specific items (e.g. "when is my next exam?", "where is the OS class?"): queryItemRefs with the refs of every item that answers it, or an empty list if none does, with dateKind null.
 - "create": add an item. Requires title, type (class|exam|meeting|presentation|other), a date, and start and end times. location or null.
 - "update": change the date and/or time of one existing item. targetItemRef must be a listed ref. Set only what changes. If the user gives only a new start time, leave the end null.
 - "cancel": cancel or delete one existing item. targetItemRef must be a listed ref.

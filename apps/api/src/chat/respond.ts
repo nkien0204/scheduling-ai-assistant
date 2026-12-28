@@ -5,8 +5,8 @@ import type { getServiceClient } from "../lib/supabase.js";
 import {
   getZonedNowParts,
   resolveDateExpression,
+  resolveTimeRange,
   utcIsoToZonedParts,
-  zonedTimeToUtcIso,
 } from "../schedule/resolve-datetime.js";
 import { resolveMove, type Proposal } from "./proposal.js";
 import { formatItemList, formatWhen, overlapping, replies } from "./replies.js";
@@ -18,6 +18,7 @@ const DAY_MS = 86_400_000;
 const PAST_DAYS = 31;
 const MAX_QUERY_DAYS = 31;
 const MAX_ACTIONS = 5;
+const MAX_UPCOMING = 5;
 
 // Turns one chat message into the assistant's replies. The model only says
 // what the user wants (ai/chat.ts); everything stated or changed here comes
@@ -92,8 +93,19 @@ async function handleAction(
 
   if (raw.action === "query" && raw.queryItemRefs) {
     const found = [...new Set(raw.queryItemRefs)].flatMap((ref) => byRef.get(ref) ?? []);
-    if (found.length === 0) return answer(say.noMatch);
-    return answer(`${say.foundHeading}\n${formatItemList(found, items, timeZone, language)}`);
+    if (found.length > 0) return answer(`${say.foundHeading}\n${formatItemList(found, items, timeZone, language)}`);
+    // The model sometimes sends an empty list along with a date: then the
+    // question is about that period, answered below.
+    if (!raw.dateKind) {
+      // Show what's coming up rather than a dead end: the question may have
+      // been a general one, or the model may have missed the item.
+      const upcoming = items
+        .filter((item) => Date.parse(item.end) > now.getTime())
+        .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+        .slice(0, MAX_UPCOMING);
+      if (upcoming.length === 0) return answer(say.nothingUpcoming);
+      return answer(`${say.noMatchUpcoming}\n${formatItemList(upcoming, items, timeZone, language)}`);
+    }
   }
 
   const action = normalizeAction(raw, new Set(byRef.keys()));
@@ -127,11 +139,8 @@ async function handleAction(
 
   if (action.action === "create") {
     const date = resolveDateExpression(action.date, today);
-    const when = {
-      start: zonedTimeToUtcIso(date, action.startTime, timeZone),
-      end: zonedTimeToUtcIso(date, action.endTime, timeZone),
-    };
-    if (when.end <= when.start) return answer(say.unclear);
+    const when = resolveTimeRange(date, action.startTime, action.endTime, timeZone);
+    if (!when) return answer(say.unclear);
     const { error } = await db.from("schedule_items").insert({
       user_id: userId,
       connection_id: null,

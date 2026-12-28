@@ -134,3 +134,23 @@ export function resolveDateExpression(expr: DateExpression, now: ZonedNowParts):
     }
   }
 }
+
+// Longest item assumed to run past midnight (22:00-00:00, 23:00-06:00). An
+// end further "before" the start than that is more likely a misread time.
+const MAX_OVERNIGHT_MS = 8 * 3_600_000;
+
+// Start and end instants of an item on `date`. An end at or before the start
+// means the next day when that gives a plausible length; otherwise null, so
+// the caller asks. Never returns an end before the start.
+export function resolveTimeRange(
+  date: ZonedDateParts,
+  startTime: ExtractedTime,
+  endTime: ExtractedTime,
+  timeZone: string,
+): { start: string; end: string } | null {
+  const start = zonedTimeToUtcIso(date, startTime, timeZone);
+  const sameDayEnd = zonedTimeToUtcIso(date, endTime, timeZone);
+  if (sameDayEnd > start) return { start, end: sameDayEnd };
+  const nextDayEnd = zonedTimeToUtcIso(addDays(date, 1), endTime, timeZone);
+  return Date.parse(nextDayEnd) - Date.parse(start) <= MAX_OVERNIGHT_MS ? { start, end: nextDayEnd } : null;
+}
