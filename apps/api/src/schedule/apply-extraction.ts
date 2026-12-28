@@ -8,7 +8,7 @@ import { resolveMove, type Proposal } from "../chat/proposal.js";
 import { formatWhen, replies } from "../chat/replies.js";
 import { getServiceClient } from "../lib/supabase.js";
 import type { ExtractedTime } from "./resolve-datetime.js";
-import { getZonedNowParts, resolveDateExpression, utcIsoToZonedParts, zonedTimeToUtcIso } from "./resolve-datetime.js";
+import { getZonedNowParts, resolveDateExpression, resolveTimeRange, utcIsoToZonedParts } from "./resolve-datetime.js";
 
 type ScheduleItemRow = { id: string; title: string; start: string; end: string; location: string | null };
 
@@ -140,8 +140,13 @@ export async function applyExtraction(params: {
 
     if (action.action === "create") {
       const dateParts = resolveDateExpression(action.date, getZonedNowParts(anchorNow, timeZone));
-      const start = zonedTimeToUtcIso(dateParts, action.startTime, timeZone);
-      const end = zonedTimeToUtcIso(dateParts, action.endTime, timeZone);
+      const when = resolveTimeRange(dateParts, action.startTime, action.endTime, timeZone);
+      if (!when) {
+        const reason = "the end time is before the start time";
+        await insertPendingQuestion(db, { userId, connectionId, groupId, text, reason });
+        outcomes.push({ kind: "asked", reason });
+        continue;
+      }
       const { error } = await db.from("schedule_items").insert({
         user_id: userId,
         connection_id: connectionId,
@@ -150,8 +155,7 @@ export async function applyExtraction(params: {
         title: action.title,
         type: action.type,
         status: "confirmed",
-        start,
-        end,
+        ...when,
         location: action.location,
       });
       if (error) throw error;

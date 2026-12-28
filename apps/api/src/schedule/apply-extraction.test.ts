@@ -129,6 +129,48 @@ describe("create", () => {
   });
 });
 
+describe("end time before start time", () => {
+  const create = async (startHour: number, endHour: number) => {
+    const fake = createFakeSupabase();
+    setupDb(fake);
+    const outcomes = await applyExtraction({
+      gemini: stubGemini([
+        rawAction({
+          action: "create",
+          title: "Trực đêm",
+          type: "other",
+          dateKind: "relativeDay",
+          relativeOffsetDays: 0,
+          startHour,
+          startMinute: 0,
+          endHour,
+          endMinute: 0,
+        }),
+      ]),
+      model: "stub-model",
+      userId: USER,
+      connectionId: CONNECTION,
+      groupId: null,
+      senderChatId: "chat-1",
+      text: "irrelevant — model output is stubbed",
+      anchorNow: ANCHOR,
+      timeZone: TZ,
+    });
+    return { outcomes, items: fake.tables.schedule_items ?? [] };
+  };
+
+  it("ends the next day when the item runs past midnight", async () => {
+    const { items } = await create(22, 0);
+    expect(items[0]).toMatchObject({ start: "2026-12-14T15:00:00.000Z", end: "2026-12-14T17:00:00.000Z" });
+  });
+
+  it("asks instead of saving an implausible time", async () => {
+    const { items, outcomes } = await create(9, 8);
+    expect(items).toEqual([]);
+    expect(outcomes).toEqual([{ kind: "asked", reason: "the end time is before the start time" }]);
+  });
+});
+
 describe("ask", () => {
   it("inserts a pending_question and writes no schedule_items row", async () => {
     const fake = createFakeSupabase();

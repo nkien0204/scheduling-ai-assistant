@@ -21,7 +21,8 @@ export const replies = {
   vi: {
     help: "Mình giúp được về lịch của bạn: hỏi lịch, thêm, dời hoặc huỷ một mục. Ví dụ: “Ngày mai mình có gì?”",
     unclear: "Mình chưa hiểu rõ. Bạn cho mình biết cụ thể mục nào, ngày nào, bắt đầu và kết thúc lúc mấy giờ nhé.",
-    noMatch: "Mình không tìm thấy mục đó trong lịch của bạn.",
+    noMatchUpcoming: "Mình không thấy mục nào khớp hẳn với câu hỏi. Lịch sắp tới của bạn:",
+    nothingUpcoming: "Mình không thấy mục nào khớp, và bạn chưa có lịch nào sắp tới.",
     emptyPeriod: (period: string) => `Bạn không có lịch nào ${period}.`,
     period: (first: string, last: string) => (first === last ? `ngày ${first}` : `từ ${first} đến ${last}`),
     listHeading: (period: string) => `Lịch của bạn ${period}:`,
@@ -39,7 +40,8 @@ export const replies = {
   en: {
     help: "I can help with your schedule: ask about it, or add, move or cancel an item. For example: “What do I have tomorrow?”",
     unclear: "I didn't quite get that. Which item is it, on what day, and when does it start and end?",
-    noMatch: "I couldn't find that in your schedule.",
+    noMatchUpcoming: "I couldn't find an exact match. Here's what's coming up:",
+    nothingUpcoming: "I couldn't find a match, and you have nothing coming up.",
     emptyPeriod: (period: string) => `You have nothing scheduled ${period}.`,
     period: (first: string, last: string) => (first === last ? `on ${first}` : `from ${first} to ${last}`),
     listHeading: (period: string) => `Your schedule ${period}:`,

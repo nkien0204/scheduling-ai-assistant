@@ -139,12 +139,29 @@ describe("asking about the schedule", () => {
     expect(text).not.toContain("Next week");
   });
 
+  it("answers for the day when the model also sends an empty item list", async () => {
+    modelReturns([
+      action({ action: "query", dateKind: "relativeDay", relativeOffsetDays: 1, queryDays: 1, queryItemRefs: [] }),
+    ]);
+    expect((await send("What do I have tomorrow?")).body.messages[1]!.text).toContain("Budget review");
+  });
+
   it("says so when nothing matches, in the user's language", async () => {
     modelReturns([action({ action: "query", dateKind: "relativeDay", relativeOffsetDays: 0 })], "vi");
     expect((await send("Hôm nay có gì?")).body.messages[1]!.text).toBe("Bạn không có lịch nào ngày 21/12.");
 
     modelReturns([action({ action: "query", queryItemRefs: [] })]);
-    expect((await send("When is my exam?")).body.messages[1]!.text).toBe("I couldn't find that in your schedule.");
+    expect((await send("When is my exam?")).body.messages[1]!.text).toBe(
+      "I couldn't find an exact match. Here's what's coming up:\n• Tue 22/12, 15:00–16:00 · Budget review · Room 5",
+    );
+  });
+
+  it("says when there's no match and nothing upcoming, leaving out past items", async () => {
+    seed([item({ start: "2026-12-18T08:00:00.000Z", end: "2026-12-18T09:00:00.000Z" })]);
+    modelReturns([action({ action: "query", queryItemRefs: [] })]);
+    expect((await send("When is my exam?")).body.messages[1]!.text).toBe(
+      "I couldn't find a match, and you have nothing coming up.",
+    );
   });
 });
 

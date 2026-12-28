@@ -4,6 +4,7 @@ import type { DateExpression, ExtractedTime } from "../schedule/resolve-datetime
 import {
   getZonedNowParts,
   resolveDateExpression,
+  resolveTimeRange,
   utcIsoToZonedParts,
   zonedTimeToUtcIso,
 } from "../schedule/resolve-datetime.js";
@@ -36,10 +37,14 @@ export function resolveMove(
 ): { start: string; end: string } | null {
   const current = utcIsoToZonedParts(item.start, timeZone);
   const date = change.date ? resolveDateExpression(change.date, getZonedNowParts(now, timeZone)) : current.date;
-  const start = zonedTimeToUtcIso(date, change.startTime ?? current.time, timeZone);
-  const end = change.endTime
-    ? zonedTimeToUtcIso(date, change.endTime, timeZone)
-    : new Date(Date.parse(start) + Date.parse(item.end) - Date.parse(item.start)).toISOString();
+  const startTime = change.startTime ?? current.time;
+  if (change.endTime) {
+    const to = resolveTimeRange(date, startTime, change.endTime, timeZone);
+    const same = to && Date.parse(to.start) === Date.parse(item.start) && Date.parse(to.end) === Date.parse(item.end);
+    return same ? null : to;
+  }
+  const start = zonedTimeToUtcIso(date, startTime, timeZone);
+  const end = new Date(Date.parse(start) + Date.parse(item.end) - Date.parse(item.start)).toISOString();
   const unchanged = Date.parse(start) === Date.parse(item.start) && Date.parse(end) === Date.parse(item.end);
   return end <= start || unchanged ? null : { start, end };
 }
