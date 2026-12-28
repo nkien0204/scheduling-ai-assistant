@@ -129,10 +129,11 @@ export type ScheduleItemStatus = z.infer<typeof scheduleItemStatusSchema>;
 // `message.from` carries no display name, so the frontend falls back to its
 // own label (e.g. "you" when it equals the connection's linked chat, else
 // "a group member") rather than showing the id.
+// connectionId and senderChatId are null for an item added in the web chat (F5).
 export const scheduleItemSourceSchema = z.object({
-  connectionId: z.string(),
+  connectionId: z.string().nullable(),
   groupId: z.string().nullable(),
-  senderChatId: z.string(),
+  senderChatId: z.string().nullable(),
 });
 export type ScheduleItemSource = z.infer<typeof scheduleItemSourceSchema>;
 
@@ -154,3 +155,42 @@ export const scheduleItemsListResponseSchema = z.object({
   items: z.array(scheduleItemSchema),
 });
 export type ScheduleItemsListResponse = z.infer<typeof scheduleItemsListResponseSchema>;
+
+// F5: chat with the assistant in the web app
+
+export const CHAT_MESSAGE_MAX_LENGTH = 1000;
+
+export const chatProposalStatusSchema = z.enum(["pending", "confirmed", "dismissed"]);
+export type ChatProposalStatus = z.infer<typeof chatProposalStatusSchema>;
+
+export const chatMessageSchema = z.object({
+  id: z.string(),
+  role: z.enum(["user", "assistant"]),
+  text: z.string(),
+  // Set when the message proposes moving or cancelling an item. Nothing is
+  // changed until the user confirms it.
+  proposalStatus: chatProposalStatusSchema.nullable(),
+  createdAt: z.string(),
+});
+export type ChatMessage = z.infer<typeof chatMessageSchema>;
+
+// GET /api/chat/messages — the most recent messages, oldest first.
+export const chatHistoryResponseSchema = z.object({
+  messages: z.array(chatMessageSchema),
+});
+export type ChatHistoryResponse = z.infer<typeof chatHistoryResponseSchema>;
+
+// POST /api/chat/messages
+export const sendChatMessageRequestSchema = z.object({
+  text: z.string().trim().min(1).max(CHAT_MESSAGE_MAX_LENGTH),
+});
+export type SendChatMessageRequest = z.infer<typeof sendChatMessageRequestSchema>;
+
+// Response of POST /api/chat/messages and of
+// POST /api/chat/messages/:id/confirm and /dismiss. `messages` holds every new
+// or changed message; the client merges them by id.
+export const chatUpdateResponseSchema = z.object({
+  messages: z.array(chatMessageSchema),
+  scheduleChanged: z.boolean(),
+});
+export type ChatUpdateResponse = z.infer<typeof chatUpdateResponseSchema>;

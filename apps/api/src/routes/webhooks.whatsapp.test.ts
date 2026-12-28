@@ -280,10 +280,15 @@ describe("groups (F2 + F3)", () => {
     const conn = seedConnection({ status: "connected", linked_chat_id: USER_NUMBER });
     const groupId = crypto.randomUUID();
     setupDb(createFakeSupabase({ connections: [conn], connection_groups: [{ id: groupId, connection_id: conn.id, chat_id: GROUP_JID, name: null }] }));
-    extractionMocks.applyExtraction.mockResolvedValue([{ kind: "cancelled", title: "Thực hành" }]);
+    extractionMocks.applyExtraction.mockResolvedValue([
+      { kind: "proposed", title: "Thực hành", question: "Huỷ “Thực hành”?", code: 7 },
+    ]);
 
     const res = await post(conn.id, SECRET, groupMessage(`@${BOT_NUMBER} nghỉ thực hành chiều nay`, GROUP_JID, OTHER_NUMBER));
-    expect((await json(res)).replies).toEqual(["Đã huỷ: Thực hành"]);
+    expect((await json(res)).replies).toEqual([
+      // The question itself stays out of the group (it waits in the web chat).
+      "Đã nhận yêu cầu thay đổi: Thực hành. Đang chờ chủ lịch xác nhận.",
+    ]);
     expect(extractionMocks.applyExtraction.mock.calls[0]![0]).toMatchObject({
       groupId,
       senderChatId: OTHER_NUMBER,

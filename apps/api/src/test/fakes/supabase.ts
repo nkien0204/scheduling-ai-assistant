@@ -1,6 +1,6 @@
 // In-memory stand-in for the Supabase service client, covering only the
 // chainable surface the routes actually use (from/select/insert/update/delete/
-// eq/in/single/maybeSingle, thenable). Lets route tests catch a missing
+// eq/in/gte/order/limit/single/maybeSingle, thenable). Lets route tests catch a missing
 // user_id filter (CLAUDE.md architecture rule 2) without a real Postgres
 // instance.
 //
@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 
 type Row = Record<string, unknown>;
 type Tables = Record<string, Row[]>;
-type Filter = { col: string; op: "eq" | "in"; value: unknown };
+type Filter = { col: string; op: "eq" | "in" | "gte"; value: unknown };
 type QueryResult = { data: unknown; error: { message: string; code?: string } | null };
 
 // Real Postgres returns null (not undefined) for any nullable column an insert
@@ -30,6 +30,10 @@ const NULLABLE_COLUMN_DEFAULTS: Record<string, Row> = {
   connection_groups: {
     name: null,
   },
+  chat_messages: {
+    proposal: null,
+    proposal_status: null,
+  },
 };
 
 // Unique constraints from supabase/migrations that routes rely on (the
@@ -41,15 +45,20 @@ const UNIQUE_KEYS: Record<string, string[][]> = {
 };
 
 function matches(row: Row, filters: Filter[]): boolean {
-  return filters.every((f) =>
-    f.op === "eq" ? row[f.col] === f.value : Array.isArray(f.value) && (f.value as unknown[]).includes(row[f.col]),
-  );
+  return filters.every((f) => {
+    if (f.op === "eq") return row[f.col] === f.value;
+    // Timestamps only: both sides are UTC ISO strings, which sort as text.
+    if (f.op === "gte") return String(row[f.col]) >= String(f.value);
+    return Array.isArray(f.value) && (f.value as unknown[]).includes(row[f.col]);
+  });
 }
 
 class FakeQueryBuilder implements PromiseLike<QueryResult> {
   private filters: Filter[] = [];
   private op: "select" | "insert" | "update" | "delete" = "select";
   private payload: Row | undefined;
+  private sort: { col: string; ascending: boolean } | undefined;
+  private maxRows: number | undefined;
   private wantsSingle = false;
   private wantsMaybeSingle = false;
 
@@ -89,6 +98,18 @@ class FakeQueryBuilder implements PromiseLike<QueryResult> {
     this.filters.push({ col, op: "in", value });
     return this;
   }
+  gte(col: string, value: unknown): this {
+    this.filters.push({ col, op: "gte", value });
+    return this;
+  }
+  order(col: string, { ascending = true }: { ascending?: boolean } = {}): this {
+    this.sort = { col, ascending };
+    return this;
+  }
+  limit(count: number): this {
+    this.maxRows = count;
+    return this;
+  }
   single(): this {
     this.wantsSingle = true;
     return this;
@@ -122,6 +143,7 @@ class FakeQueryBuilder implements PromiseLike<QueryResult> {
         updated_at: now,
         linked_at: now,
         ...NULLABLE_COLUMN_DEFAULTS[this.table],
+        ...(this.table === "chat_messages" ? { seq: rows.length + 1 } : {}),
         ...this.payload,
       };
       rows.push(row);
@@ -133,7 +155,7 @@ class FakeQueryBuilder implements PromiseLike<QueryResult> {
       return { data: null, error: null };
     }
 
-    const matched =
+    let matched =
       this.op === "update"
         ? (() => {
             const found = rows.filter((r) => matches(r, this.filters));
@@ -141,6 +163,16 @@ class FakeQueryBuilder implements PromiseLike<QueryResult> {
             return found;
           })()
         : rows.filter((r) => matches(r, this.filters));
+
+    const sort = this.sort;
+    if (sort) {
+      const direction = sort.ascending ? 1 : -1;
+      matched = [...matched].sort((a, b) => {
+        const [x, y] = [a[sort.col] as string | number, b[sort.col] as string | number];
+        return x === y ? 0 : (x < y ? -1 : 1) * direction;
+      });
+    }
+    if (this.maxRows !== undefined) matched = matched.slice(0, this.maxRows);
 
     if (this.wantsSingle) {
       return matched.length === 1 ? { data: matched[0], error: null } : { data: null, error: { message: "no rows found" } };

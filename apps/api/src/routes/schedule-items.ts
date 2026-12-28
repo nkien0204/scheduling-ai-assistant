@@ -5,9 +5,9 @@ import { requireAuth } from "../middleware/auth.js";
 
 type ScheduleItemRow = {
   id: string;
-  connection_id: string;
+  connection_id: string | null;
   group_id: string | null;
-  sender_chat_id: string;
+  sender_chat_id: string | null;
   title: string;
   type: ScheduleItem["type"];
   status: ScheduleItem["status"];

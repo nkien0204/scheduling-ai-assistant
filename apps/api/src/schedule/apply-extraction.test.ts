@@ -227,7 +227,7 @@ describe("ask", () => {
 });
 
 describe("cancel", () => {
-  it("marks the matching item cancelled without touching others", async () => {
+  it("asks for confirmation instead of cancelling the item", async () => {
     const target = seedScheduleItem({ title: "To cancel" });
     const other = seedScheduleItem({ title: "Untouched" });
     const fake = createFakeSupabase({ schedule_items: [target, other] });
@@ -247,14 +247,21 @@ describe("cancel", () => {
     });
 
     const rows = fake.tables.schedule_items!;
-    expect(rows.find((r) => r.id === target.id)!.status).toBe("cancelled");
+    expect(rows.find((r) => r.id === target.id)!.status).toBe("confirmed");
     expect(rows.find((r) => r.id === other.id)!.status).toBe("confirmed");
-    expect(outcomes).toEqual([{ kind: "cancelled", title: "To cancel" }]);
+    expect(outcomes).toEqual([
+      { kind: "proposed", title: "To cancel", question: "Huỷ “To cancel” (Thứ 4 16/12, 07:00–09:00)?", code: 1 },
+    ]);
+    expect(fake.tables.chat_messages![0]).toMatchObject({
+      user_id: USER,
+      proposal_status: "pending",
+      proposal: { kind: "cancel", itemId: target.id, connectionId: CONNECTION },
+    });
   });
 });
 
 describe("update", () => {
-  it("changes only the fields given, carrying over the existing date when only the time changed", async () => {
+  it("proposes only the fields given, carrying over the existing date when only the time changed", async () => {
     const existing = seedScheduleItem({ start: "2026-12-16T00:00:00.000Z", end: "2026-12-16T02:00:00.000Z" });
     const fake = createFakeSupabase({ schedule_items: [existing] });
     setupDb(fake);
@@ -275,10 +282,32 @@ describe("update", () => {
       timeZone: TZ,
     });
 
-    const row = fake.tables.schedule_items!.find((r) => r.id === existing.id)!;
-    expect(row.start).toBe("2026-12-16T01:00:00.000Z");
-    expect(row.end).toBe("2026-12-16T03:00:00.000Z");
-    expect(outcomes).toEqual([{ kind: "updated", title: "Seed item", dateLabel: "16/12 08:00-10:00" }]);
+    expect(fake.tables.schedule_items![0]).toMatchObject({ start: existing.start, end: existing.end });
+    expect(outcomes).toMatchObject([{ kind: "proposed", title: "Seed item" }]);
+    expect(fake.tables.chat_messages![0]!.proposal).toMatchObject({
+      kind: "move",
+      to: { start: "2026-12-16T01:00:00.000Z", end: "2026-12-16T03:00:00.000Z" },
+    });
+  });
+
+  it("keeps the item's length when only a new start time is given", async () => {
+    const existing = seedScheduleItem({});
+    const fake = createFakeSupabase({ schedule_items: [existing] });
+    setupDb(fake);
+    await applyExtraction({
+      gemini: stubGemini([rawAction({ action: "update", targetItemRef: existing.id, startHour: 14, startMinute: 0 })]),
+      model: "stub-model",
+      userId: USER,
+      connectionId: CONNECTION,
+      groupId: null,
+      senderChatId: "chat-1",
+      text: "Lớp đổi sang 14h.",
+      anchorNow: ANCHOR,
+      timeZone: TZ,
+    });
+    expect(fake.tables.chat_messages![0]!.proposal).toMatchObject({
+      to: { start: "2026-12-16T07:00:00.000Z", end: "2026-12-16T09:00:00.000Z" },
+    });
   });
 });
 
