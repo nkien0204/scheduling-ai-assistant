@@ -225,13 +225,13 @@ describe("extraction confirmation replies (F8)", () => {
     const group = { id: crypto.randomUUID(), connection_id: connection.id, chat_id: "zgr-1" };
     const fake = createFakeSupabase({ connections: [connection], connection_groups: [group] });
     setupDb(fake);
-    extractionMocks.applyExtraction.mockResolvedValue([{ kind: "cancelled", title: "Buổi họp" }]);
+    extractionMocks.applyExtraction.mockResolvedValue([{ kind: "created", title: "Buổi họp", dateLabel: "20/12 09:00-10:00" }]);
 
-    const res = await post(connection.id, "the-secret", groupMessage("Huỷ buổi họp.", "zgr-1"));
+    const res = await post(connection.id, "the-secret", groupMessage("Họp 9h-10h ngày 20/12.", "zgr-1"));
     expect(res.status).toBe(200);
 
     // The reply goes to the group's chat_id, never the individual sender's id (from.id = "u2").
-    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(BOT_TOKEN, "zgr-1", "Đã huỷ: Buổi họp");
+    expect(zaloMocks.sendMessage).toHaveBeenCalledWith(BOT_TOKEN, "zgr-1", "Đã ghi nhận: Buổi họp, 20/12 09:00-10:00");
   });
 
   it("replies in a group with the same reason text recorded for the pending question (F8)", async () => {
@@ -312,5 +312,122 @@ describe("duplicate delivery (F3: a retried webhook has no additional effect)", 
     expect(extractionMocks.applyExtraction).toHaveBeenCalledTimes(1);
     expect(zaloMocks.sendMessage).toHaveBeenCalledTimes(1);
     expect(fake.tables.raw_messages).toHaveLength(1);
+  });
+});
+
+describe("confirming a move or cancellation (F5/F8)", () => {
+  const ITEM = {
+    id: "item-1",
+    user_id: "user-1",
+    title: "Buổi họp",
+    status: "confirmed",
+    start: "2026-12-16T00:00:00.000Z",
+    end: "2026-12-16T02:00:00.000Z",
+  };
+  const question = (connectionId: string | undefined, seq: number, over: Record<string, unknown> = {}) => ({
+    id: `q${seq}`,
+    seq,
+    user_id: "user-1",
+    role: "assistant",
+    text: `Huỷ “Buổi họp” (${seq})?`,
+    proposal: {
+      kind: "cancel",
+      language: "vi",
+      itemId: "item-1",
+      title: "Buổi họp",
+      from: { start: ITEM.start, end: ITEM.end },
+      ...(connectionId ? { connectionId } : {}),
+    },
+    proposal_status: "pending",
+    created_at: new Date().toISOString(),
+    ...over,
+  });
+
+  function setup(questions: (connectionId: string) => Record<string, unknown>[], connectionOver = {}) {
+    const connection = seedConnection({ user_id: "user-1", status: "connected", linked_chat_id: "chat-1", ...connectionOver });
+    const fake = createFakeSupabase({
+      connections: [connection],
+      connection_groups: [{ id: "group-1", connection_id: connection.id, chat_id: "zgr-1" }],
+      schedule_items: [ITEM],
+      chat_messages: questions(connection.id),
+    });
+    setupDb(fake);
+    return { connection, fake, itemStatus: () => fake.tables.schedule_items![0]!.status };
+  }
+  const sent = () => zaloMocks.sendMessage.mock.calls.map(([, chatId, text]) => [chatId, text]);
+  const proposed = [{ kind: "proposed", title: "Buổi họp", question: "Huỷ “Buổi họp”?", code: 7 }];
+
+  it("asks in the private chat how to answer", async () => {
+    const { connection } = setup(() => []);
+    extractionMocks.applyExtraction.mockResolvedValue(proposed);
+    await post(connection.id, "the-secret", privateMessage("Huỷ buổi họp"));
+    expect(sent()).toEqual([
+      ["chat-1", "Huỷ “Buổi họp”?\nTrả lời “có 7” để đồng ý, hoặc “không 7” để giữ nguyên."],
+    ]);
+  });
+
+  it("asks the owner privately about a group request; the group only hears that it's waiting", async () => {
+    const { connection } = setup(() => []);
+    extractionMocks.applyExtraction.mockResolvedValue(proposed);
+    await post(connection.id, "the-secret", groupMessage("Huỷ buổi họp"));
+    expect(sent()).toEqual([
+      ["chat-1", expect.stringContaining("Trả lời “có 7”")],
+      ["zgr-1", "Đã nhận yêu cầu thay đổi: Buổi họp. Đang chờ chủ lịch xác nhận."],
+    ]);
+  });
+
+  it.each(["có", "Có 7", "OK", "đồng ý.", "có".normalize("NFD")])("applies the change on %j", async (text) => {
+    const { connection, fake, itemStatus } = setup((id) => [question(id, 7)]);
+    await post(connection.id, "the-secret", privateMessage(text));
+    expect(itemStatus()).toBe("cancelled");
+    // Closed for the web app too.
+    expect(fake.tables.chat_messages![0]!.proposal_status).toBe("confirmed");
+    expect(sent()).toEqual([["chat-1", "Đã huỷ “Buổi họp”."]]);
+    expect(extractionMocks.applyExtraction).not.toHaveBeenCalled();
+  });
+
+  it("keeps the item on 'không'", async () => {
+    const { connection, fake, itemStatus } = setup((id) => [question(id, 7)]);
+    await post(connection.id, "the-secret", privateMessage("Không"));
+    expect(itemStatus()).toBe("confirmed");
+    expect(fake.tables.chat_messages![0]!.proposal_status).toBe("dismissed");
+  });
+
+  it("asks which one when several are open", async () => {
+    const { connection, itemStatus } = setup((id) => [question(id, 7), question(id, 8)]);
+    await post(connection.id, "the-secret", privateMessage("có"));
+    expect(itemStatus()).toBe("confirmed");
+    expect(sent()[0]![1]).toMatch(/có 7[\s\S]*có 8/);
+  });
+
+  it("says so when the question was already answered in the web app", async () => {
+    const { connection, itemStatus } = setup((id) => [question(id, 7, { proposal_status: "dismissed" })]);
+    await post(connection.id, "the-secret", privateMessage("có 7"));
+    expect(itemStatus()).toBe("confirmed");
+    expect(sent()).toEqual([["chat-1", "Yêu cầu 7 không còn chờ xác nhận."]]);
+  });
+
+  it.each([
+    ["another user's question", (id: string) => question(id, 7, { user_id: "user-2" })],
+    ["a question asked only in the web chat", () => question(undefined, 7)],
+    ["a question from days ago", (id: string) => question(id, 7, { created_at: "2020-01-01T00:00:00.000Z" })],
+  ])("doesn't take a bare 'ok' as the answer to %s", async (_name, make) => {
+    const { connection, itemStatus } = setup((id) => [make(id)]);
+    await post(connection.id, "the-secret", privateMessage("ok"));
+    expect(itemStatus()).toBe("confirmed");
+    expect(extractionMocks.applyExtraction).toHaveBeenCalledTimes(1);
+  });
+
+  it("never accepts an answer from a group", async () => {
+    const { connection, itemStatus } = setup((id) => [question(id, 7)]);
+    await post(connection.id, "the-secret", groupMessage("có 7"));
+    expect(itemStatus()).toBe("confirmed");
+  });
+
+  it("treats a longer message as a normal message, not an answer", async () => {
+    const { connection, itemStatus } = setup((id) => [question(id, 7)]);
+    await post(connection.id, "the-secret", privateMessage("có họp lúc 9h mai"));
+    expect(itemStatus()).toBe("confirmed");
+    expect(extractionMocks.applyExtraction).toHaveBeenCalledTimes(1);
   });
 });

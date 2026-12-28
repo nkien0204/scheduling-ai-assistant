@@ -3,6 +3,9 @@ import { DEFAULT_TIME_ZONE } from "@scheduling/shared";
 import type { CandidateItem } from "../ai/extract.js";
 import { ExtractionFailedError, extractScheduleActions } from "../ai/extract.js";
 import { normalizeAction } from "../ai/extraction-schema.js";
+import { insertMessage } from "../chat/messages.js";
+import { resolveMove, type Proposal } from "../chat/proposal.js";
+import { formatWhen, replies } from "../chat/replies.js";
 import { getServiceClient } from "../lib/supabase.js";
 import type { ExtractedTime } from "./resolve-datetime.js";
 import { getZonedNowParts, resolveDateExpression, utcIsoToZonedParts, zonedTimeToUtcIso } from "./resolve-datetime.js";
@@ -14,8 +17,9 @@ type ScheduleItemRow = { id: string; title: string; start: string; end: string; 
 // connector code stays in src/connectors/<name>/ (CLAUDE.md rule 3).
 export type ExtractionOutcome =
   | { kind: "created"; title: string; dateLabel: string }
-  | { kind: "updated"; title: string; dateLabel: string }
-  | { kind: "cancelled"; title: string }
+  // A move or cancellation waiting for the user's confirmation (F5/F8).
+  // `question` may only go to the user's private chat (CLAUDE.md rule 9).
+  | { kind: "proposed"; title: string; question: string; code: number }
   | { kind: "answered"; text: string }
   | { kind: "asked"; reason: string };
 
@@ -159,18 +163,6 @@ export async function applyExtraction(params: {
       continue;
     }
 
-    if (action.action === "cancel") {
-      const existing = rowsByRef.get(action.targetItemRef);
-      const { error } = await db
-        .from("schedule_items")
-        .update({ status: "cancelled" })
-        .eq("id", action.targetItemRef)
-        .eq("user_id", userId);
-      if (error) throw error;
-      outcomes.push({ kind: "cancelled", title: existing?.title ?? action.targetItemRef });
-      continue;
-    }
-
     if (action.action === "query") {
       const dateParts = resolveDateExpression(action.date, getZonedNowParts(anchorNow, timeZone));
       const answerText = await answerScheduleQuery(db, userId, dateParts, timeZone);
@@ -178,26 +170,37 @@ export async function applyExtraction(params: {
       continue;
     }
 
-    // update
-    const existing = rowsByRef.get(action.targetItemRef);
-    if (!existing) continue; // normalizeAction already validated the ref against candidateRefs
-    const existingStart = utcIsoToZonedParts(existing.start, timeZone);
-    const existingEnd = utcIsoToZonedParts(existing.end, timeZone);
-    const dateParts = action.date
-      ? resolveDateExpression(action.date, getZonedNowParts(anchorNow, timeZone))
-      : existingStart.date;
-    const startTime = action.startTime ?? existingStart.time;
-    const endTime = action.endTime ?? existingEnd.time;
-    const { error } = await db
-      .from("schedule_items")
-      .update({
-        start: zonedTimeToUtcIso(dateParts, startTime, timeZone),
-        end: zonedTimeToUtcIso(dateParts, endTime, timeZone),
-      })
-      .eq("id", action.targetItemRef)
-      .eq("user_id", userId);
-    if (error) throw error;
-    outcomes.push({ kind: "updated", title: existing.title, dateLabel: formatDateLabel(dateParts, startTime, endTime) });
+    // update or cancel: never applied here. It's stored as a question in the
+    // user's assistant chat, and applied once they confirm it there or in
+    // their private chat (chat/messages.ts).
+    const existing = rowsByRef.get(action.targetItemRef)!; // normalizeAction checked the ref
+    const common = {
+      language: "vi" as const,
+      itemId: existing.id,
+      title: existing.title,
+      from: { start: existing.start, end: existing.end },
+      connectionId,
+    };
+    const currentWhen = formatWhen(existing.start, existing.end, timeZone, "vi");
+    let proposal: Proposal;
+    let question: string;
+    if (action.action === "cancel") {
+      proposal = { kind: "cancel", ...common };
+      question = replies.vi.proposeCancel(existing.title, currentWhen);
+    } else {
+      const to = resolveMove(existing, action, anchorNow, timeZone);
+      if (!to) {
+        const reason = "the new time isn't a valid change";
+        await insertPendingQuestion(db, { userId, connectionId, groupId, text, reason });
+        outcomes.push({ kind: "asked", reason });
+        continue;
+      }
+      proposal = { kind: "move", ...common, to };
+      question = replies.vi.proposeMove(existing.title, currentWhen, formatWhen(to.start, to.end, timeZone, "vi"));
+    }
+    if (groupId) question = `Có người trong nhóm yêu cầu đổi lịch. ${question}`;
+    const { seq } = await insertMessage(db, userId, { role: "assistant", text: question, proposal });
+    outcomes.push({ kind: "proposed", title: existing.title, question, code: seq });
   }
 
   return outcomes;

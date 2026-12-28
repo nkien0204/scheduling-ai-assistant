@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   connectionsListResponseSchema,
   scheduleItemsListResponseSchema,
@@ -7,6 +7,7 @@ import {
   type ScheduleItem,
 } from "@scheduling/shared";
 import { getJson } from "../lib/api";
+import { useScheduleChange } from "../lib/scheduleEvents";
 import { TYPE_COLOR, TYPE_LABEL } from "../lib/scheduleDisplay";
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, {
@@ -38,6 +39,7 @@ function senderLabel(item: ScheduleItem, connections: Connection[]): string {
 }
 
 function groupLabel(item: ScheduleItem, connections: Connection[]): string {
+  if (item.source.connectionId === null) return "Web chat";
   if (item.source.groupId === null) return "Private chat";
   for (const connection of connections) {
     const group = connection.groups.find((g) => g.id === item.source.groupId);
@@ -50,20 +52,25 @@ export function ScheduleItems() {
   const [items, setItems] = useState<ScheduleItem[] | "loading" | "error">("loading");
   const [connections, setConnections] = useState<Connection[]>([]);
 
-  useEffect(() => {
+  const loadItems = useCallback(() => {
     getJson("/api/schedule-items", scheduleItemsListResponseSchema)
       .then((r) => setItems([...r.items].sort((a, b) => a.start.localeCompare(b.start))))
       .catch(() => setItems("error"));
+  }, []);
+  useScheduleChange(loadItems);
+
+  useEffect(() => {
+    loadItems();
     getJson("/api/connections", connectionsListResponseSchema)
       .then((r) => setConnections(r.connections))
       .catch(() => setConnections([]));
-  }, []);
+  }, [loadItems]);
 
   return (
     <div className="page">
       <div className="panel-hero">
         <h1>Schedule items</h1>
-        <p>Everything captured from your connected chats.</p>
+        <p>Everything from your connected chats and the assistant.</p>
       </div>
 
       {items === "loading" && <p>Loading schedule items…</p>}
@@ -71,7 +78,7 @@ export function ScheduleItems() {
 
       {Array.isArray(items) &&
         (items.length === 0 ? (
-          <p>Nothing captured yet. Tag your bot in a linked chat to add something.</p>
+          <p>Nothing here yet. Tag your bot in a linked chat, or ask the assistant to add something.</p>
         ) : (
           items.map((item) => (
             <div

@@ -95,7 +95,7 @@ Status values: `Todo`, `In progress`, `Done`, `Blocked`. Change a status only wh
 - Each item records the group and sender it came from, and the web app shows them.
 - A text message from an accepted source is turned into zero or more schedule items: title, start, end, location, type, source — or, if it's a direct question about the schedule rather than a new/changed fact, answered instead (F5), the same in Zalo as in the web app.
 - Vietnamese and English both work, including relative dates such as "thứ 5 tuần sau". Dates resolve in the user's time zone (default Asia/Ho_Chi_Minh).
-- Reschedules and cancellations change the existing item instead of adding a second one.
+- Reschedules and cancellations change the existing item instead of adding a second one, once the user confirms (F5).
 - A group message can create or change only items that came from the same group. The one deliberate exception: a direct schedule question asked in a group is answered using the user's full stored schedule across all sources, not just that group's — a conscious choice to prioritize a useful answer over the usual "shared space, personal content stays private" rule (CLAUDE.md rule 9). Confirmed with the product owner at the granularity that matters: since F3 already accepts a group message "from any member," this means **any member of that group**, not just the connection's own owner, can ask and get the owner's full schedule posted into that shared chat — accepted as-is, not restricted to the owner. Briefs, conflicts and the interactive question-to-confirm flow (F8) still never appear in a group.
 - If the date, time or matching item is unclear, the assistant asks rather than guesses.
 - The same message delivered twice has no additional effect.
@@ -115,7 +115,7 @@ Works on phone and desktop, in light and dark mode.
 ### F5. Chat with the assistant
 - The user can ask about their schedule ("What do I have tomorrow?") and change it ("Move my 3pm to Friday").
 - Answers use only the user's stored schedule; if something isn't there, the assistant says so.
-- Changing or deleting an existing item asks for confirmation first.
+- Changing or deleting an existing item asks for confirmation first, wherever the request came from. For a Zalo or WhatsApp group, the group is told only that the change is waiting; the question goes to the user's private Zalo chat and the web chat. For a WhatsApp group it goes to the web chat only, because the backend can't start a WhatsApp message.
 - Chat history survives a page reload.
 - Also available through Zalo, not just the web app: a direct schedule question (private chat or group) gets answered the same way, using the user's full stored schedule regardless of which connection/group each item came from (see F3's group exception).
 

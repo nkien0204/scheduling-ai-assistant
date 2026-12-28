@@ -40,7 +40,7 @@ describe("ScheduleItems", () => {
   it("shows the empty state when there is nothing captured", async () => {
     mockApis([]);
     render(<ScheduleItems />);
-    await waitFor(() => expect(screen.getByText(/Nothing captured yet/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Nothing here yet/)).toBeInTheDocument());
   });
 
   it("sorts items ascending by start time regardless of input order", async () => {

@@ -1,5 +1,7 @@
-import { GoogleGenAI } from "@google/genai";
 import { Hono, type Context } from "hono";
+import { DEFAULT_TIME_ZONE } from "@scheduling/shared";
+import { getGeminiModel } from "../ai/client.js";
+import { answerProposal, withAnswerHint } from "../chat/answer.js";
 import {
   GATEWAY_SECRET_HEADER,
   botDisplayNameFor,
@@ -50,14 +52,14 @@ type ConnectionRow = {
 // same-turn statement of why, not the interactive confirm/deny flow; a group
 // never gets a question it's expected to answer back into the group). Never
 // any other schedule data beyond what's needed to identify the item.
-function formatOutcomeText(outcome: ExtractionOutcome): string {
+function formatOutcomeText(outcome: ExtractionOutcome, inGroup: boolean): string {
   switch (outcome.kind) {
     case "created":
       return `Đã ghi nhận: ${outcome.title}, ${outcome.dateLabel}`;
-    case "updated":
-      return `Đã cập nhật: ${outcome.title}, ${outcome.dateLabel}`;
-    case "cancelled":
-      return `Đã huỷ: ${outcome.title}`;
+    case "proposed":
+      return inGroup
+        ? `Đã nhận yêu cầu thay đổi: ${outcome.title}. Đang chờ chủ lịch xác nhận.`
+        : withAnswerHint(outcome.question, outcome.code);
     case "answered":
       return outcome.text;
     case "asked":
@@ -74,13 +76,13 @@ function formatOutcomeText(outcome: ExtractionOutcome): string {
 const NOTHING_CAPTURED_TEXT = "Đã nhận tin nhắn, nhưng không thấy nội dung lịch nào để ghi nhận.";
 
 // The reply texts for one processed message, the same on every platform.
-function outcomeTexts(outcomes: ExtractionOutcome[]): string[] {
-  return outcomes.length === 0 ? [NOTHING_CAPTURED_TEXT] : outcomes.map(formatOutcomeText);
+function outcomeTexts(outcomes: ExtractionOutcome[], inGroup: boolean): string[] {
+  return outcomes.length === 0 ? [NOTHING_CAPTURED_TEXT] : outcomes.map((o) => formatOutcomeText(o, inGroup));
 }
 
-async function sendOutcomeReplies(connection: ConnectionRow, chatId: string, outcomes: ExtractionOutcome[]): Promise<void> {
+async function sendZaloTexts(connection: ConnectionRow, chatId: string, texts: string[]): Promise<void> {
   const zalo = new ZaloClient(decryptToken(connection.encrypted_token));
-  for (const text of outcomeTexts(outcomes)) {
+  for (const text of texts) {
     await zalo.sendMessage(chatId, text);
   }
 }
@@ -122,12 +124,6 @@ async function recordMessageOnce(
   throw error;
 }
 
-function getGeminiModel(): { client: GoogleGenAI; model: string } {
-  const model = process.env.GEMINI_MODEL;
-  if (!model) throw new Error("Missing required env var: GEMINI_MODEL");
-  return { client: new GoogleGenAI({}), model };
-}
-
 // Hono's `c.executionCtx` getter throws (rather than returning undefined)
 // when no ExecutionContext is available, e.g. the local node dev server —
 // so it needs a try/catch, not optional chaining, to detect that case. With
@@ -161,7 +157,14 @@ type IncomingMessage = {
   text: string;
 };
 
-type Deliver = (chatId: string, outcomes: ExtractionOutcome[]) => Promise<void>;
+type Delivery = {
+  // Replies in the chat the message came from.
+  reply: (chatId: string, texts: string[]) => Promise<void>;
+  // Writes to the user's private chat first, for confirming a change asked for
+  // in a group. WhatsApp can't do this (its gateway only answers), so there
+  // the question waits in the web app's chat.
+  startPrivate?: (chatId: string, texts: string[]) => Promise<void>;
+};
 
 // "background": CLAUDE.md rule 4 — respond first, process with waitUntil
 // (Zalo). "inline": process before responding, because the WhatsApp gateway
@@ -173,7 +176,7 @@ async function handleIncoming(
   db: ReturnType<typeof getServiceClient>,
   connection: ConnectionRow,
   msg: IncomingMessage,
-  deliver: Deliver,
+  delivery: Delivery,
   mode: ProcessMode,
 ): Promise<{ error: string } | null> {
   const { chatId, chatType, messageId, senderChatId, text } = msg;
@@ -183,6 +186,17 @@ async function handleIncoming(
   const extract = async (groupId: string | null) => {
     const { client, model } = getGeminiModel();
     const run = async () => {
+      if (!groupId) {
+        const answer = await answerProposal({
+          db,
+          userId: connection.user_id,
+          connectionId: connection.id,
+          text,
+          now: new Date(),
+          timeZone: DEFAULT_TIME_ZONE,
+        });
+        if (answer) return delivery.reply(chatId, [answer]);
+      }
       const outcomes = await applyExtraction({
         gemini: client,
         model,
@@ -192,7 +206,11 @@ async function handleIncoming(
         senderChatId,
         text,
       });
-      await deliver(chatId, outcomes);
+      const questions = outcomes.flatMap((o) => (o.kind === "proposed" ? [withAnswerHint(o.question, o.code)] : []));
+      if (groupId && questions.length > 0 && connection.linked_chat_id) {
+        await delivery.startPrivate?.(connection.linked_chat_id, questions);
+      }
+      await delivery.reply(chatId, outcomeTexts(outcomes, groupId !== null));
     };
     if (mode === "background") await runInBackground(c, run);
     else await run();
@@ -328,7 +346,10 @@ webhooksRouter.post("/zalo/:connectionId", async (c) => {
       senderChatId,
       text: chatType === "GROUP" ? stripBotMention(text, connection.bot_display_name) : text,
     },
-    (replyChatId, outcomes) => sendOutcomeReplies(connection, replyChatId, outcomes),
+    {
+      reply: (replyChatId, texts) => sendZaloTexts(connection, replyChatId, texts),
+      startPrivate: (privateChatId, texts) => sendZaloTexts(connection, privateChatId, texts),
+    },
     "background",
   );
   if (failure) return c.json({ error: failure.error }, 500);
@@ -384,8 +405,10 @@ webhooksRouter.post("/whatsapp/:connectionId", async (c) => {
         senderAltIds: event.senderAltId ? [event.senderAltId] : [],
         text: event.chatType === "GROUP" ? stripLeadingTag(event.text, connection.bot_display_name) : event.text,
       },
-      async (_chatId, outcomes) => {
-        replies.push(...outcomeTexts(outcomes));
+      {
+        reply: async (_chatId, texts) => {
+          replies.push(...texts);
+        },
       },
       "inline",
     );
